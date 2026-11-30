@@ -1,5 +1,5 @@
 import { X, AlertTriangle, ShieldCheck, Clock, CircleSlash } from 'lucide-react';
-import { TRIGGER_BY_ID, CONDITION_BY_ID, type Flow } from './flowRegister';
+import { TRIGGER_BY_ID, CONDITION_BY_ID, ACTION_BY_ID, type Flow } from './flowRegister';
 import { backtest, ACTION_LABEL, type Backtest } from './flowBacktest';
 import { meansAll } from './MultiSelect';
 import { TENANTS } from './tenants';
@@ -265,8 +265,12 @@ function Tag({ icon: Icon, warn, children }: { icon: React.ElementType; warn?: b
 /** What is missing, and the two ways out of it. */
 function missingBlocker(missing: MissingPlaybook[]): string {
   const who = new Set(missing.flatMap(m => m.tenants)).size;
-  const what = missing.length === 1 ? `${missing[0].playbook} isn't` : `${missing.length} playbooks aren't`;
-  return `${what} installed for ${who} of the chosen customers. Install ${missing.length === 1 ? 'it' : 'them'} below, or take ${who === 1 ? 'that customer' : 'those customers'} out of Customers.`;
+  const one = missing.length === 1 ? missing[0] : null;
+  const what = one
+    ? `${one.action ? ACTION_BY_ID[one.action].name : one.playbook} isn't ${one.action ? 'set up' : 'installed'}`
+    : `${missing.length} actions aren't set up`;
+  const fix = missing.some(m => m.action) ? 'Install Seculyze’s playbook or map one of theirs below' : `Install ${one ? 'it' : 'them'} below`;
+  return `${what} for ${who} of the chosen customers. ${fix}, or take ${who === 1 ? 'that customer' : 'those customers'} out of Customers.`;
 }
 
 // ─── the rule, in the builder's three parts ──────────────────────────────────

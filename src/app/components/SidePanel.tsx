@@ -162,9 +162,14 @@ interface Props {
   header: React.ReactNode;
   footer?: React.ReactNode;
   children: React.ReactNode;
+  /**
+   * Opened from inside a dialog — the Review before turning on — so it has to
+   * sit over that dialog rather than under it, pinned or not.
+   */
+  above?: boolean;
 }
 
-export default function SidePanel({ id, open, onClose, width = 560, header, footer, children }: Props) {
+export default function SidePanel({ id, open, onClose, width = 560, header, footer, children, above }: Props) {
   // Claims the width only while docked, and gives it back on close so the
   // page does not keep a gutter for a panel nobody can see.
   const [pinned, setPinned] = usePin(id, open, width);
@@ -220,11 +225,11 @@ export default function SidePanel({ id, open, onClose, width = 560, header, foot
 
   // Docked: no overlay at all, so nothing between the pointer and the page.
   if (pinned) {
-    return <div className="fixed inset-y-0 right-0 z-30">{panel}</div>;
+    return <div className={`fixed inset-y-0 right-0 ${above ? 'z-[70]' : 'z-30'}`}>{panel}</div>;
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className={`fixed inset-0 ${above ? 'z-[70]' : 'z-50'} flex justify-end`}>
       <div className="absolute inset-0 bg-black/30 backdrop-blur-[2px]" onClick={onClose} />
       <div className="relative h-full">{panel}</div>
     </div>

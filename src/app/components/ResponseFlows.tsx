@@ -1,3 +1,4 @@
+import PlaybookMapping from './PlaybookMapping';
 import { useState, useMemo } from 'react';
 import { toast } from 'sonner@2.0.3';
 import {
@@ -23,7 +24,7 @@ import ConfirmStopDialog from './ConfirmStopDialog';
 import FlowColumnsBuilder from './FlowColumnsBuilder';
 import { TABLE_SHELL, TABLE_HEAD, TABLE_TH, TABLE_BODY, TABLE_ROW, TABLE_TD } from './tableStyles';
 
-type Tab = 'recommended' | 'mine';
+type Tab = 'recommended' | 'mine' | 'playbooks';
 type View = 'list' | 'cards';
 
 const GROUPS: Group[] = ['alert', 'schedule', 'platform'];
@@ -322,7 +323,13 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
             Your own flows are one click away and keep their own filters. */}
         <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
           <div className="flex items-center gap-1 bg-[#eef1f3] rounded-[8px] p-1">
-            {([['recommended', 'Recommended', openRecs.length], ['mine', 'Your flows', flows.length]] as const).map(
+            {/* Playbooks only on the page version C lives on — it is where the
+                builder's "Map theirs" leads, and the other versions are retired. */}
+            {([
+              ['recommended', 'Recommended', openRecs.length],
+              ['mine', 'Your flows', flows.length],
+              ...(lockBuilder === 'C' ? [['playbooks', 'Playbooks', null]] : []),
+            ] as [Tab, string, number | null][]).map(
               ([id, label, n]) => (
                 <button
                   key={id}
@@ -332,11 +339,13 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
                   }`}
                 >
                   {label}
-                  <span className={`px-1.5 py-0.5 rounded-[8px] text-[10px] ${
-                    tab === id ? 'bg-[#eef1f3] text-[#5c707a]' : 'bg-white/60 text-[#87999f]'
-                  }`}>
-                    {n}
-                  </span>
+                  {n !== null && (
+                    <span className={`px-1.5 py-0.5 rounded-[8px] text-[10px] ${
+                      tab === id ? 'bg-[#eef1f3] text-[#5c707a]' : 'bg-white/60 text-[#87999f]'
+                    }`}>
+                      {n}
+                    </span>
+                  )}
                 </button>
               ))}
           </div>
@@ -385,6 +394,8 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
             )}
           </>
         )}
+
+        {tab === 'playbooks' && <PlaybookMapping />}
 
         {tab === 'mine' && (
           <>
