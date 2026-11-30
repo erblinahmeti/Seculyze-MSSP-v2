@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, Check, ScrollText, BookOpen, Info } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import PlaybookPicker from './PlaybookPicker';
+import { ActionPlaybookNote } from './PlaybookInstall';
+import { playbookOf } from './playbookInstalls';
 import MultiSelect from './MultiSelect';
 import Dropdown from './Dropdown';
 import FlowStatus, { SaveActions, CancelEdit } from './FlowStatus';
@@ -545,6 +547,10 @@ export default function FlowColumnsBuilder({ flow, onSave, onBack, onAuditLog }:
 
                     {st.on && available && d.param && !st.param.trim() && (
                       <FieldNote tone="todo" className="mt-1.5 ml-6">{missingParam(d.param)}</FieldNote>
+                    )}
+                    {/* The playbook it runs, checked against the chosen customers. */}
+                    {st.on && available && playbookOf(id, st.param) && (
+                      <ActionPlaybookNote flow={draft} playbook={playbookOf(id, st.param)!} className="mt-2 ml-6" />
                     )}
                   </label>
                 );

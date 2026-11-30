@@ -3,6 +3,8 @@ import { TRIGGER_BY_ID, CONDITION_BY_ID, type Flow } from './flowRegister';
 import { backtest, ACTION_LABEL, type Backtest } from './flowBacktest';
 import { meansAll } from './MultiSelect';
 import { TENANTS } from './tenants';
+import { usePlaybookInstalls, type MissingPlaybook } from './playbookInstalls';
+import { ReviewPlaybooks } from './PlaybookInstall';
 
 // ─── Review before turning on ────────────────────────────────────────────────
 //
@@ -30,6 +32,8 @@ import { TENANTS } from './tenants';
 // on Noise Reduction": it names what pressing it does ("Turn on automation"),
 // so there is no footnote explaining it.
 //
+// A playbook missing for any chosen customer is a blocker (playbookInstalls).
+//
 // Blockers disable the button; risks do not. A flow that is wrong (no actions,
 // an empty condition, nothing would ever match) cannot be turned on. A flow that
 // is merely risky can — a user who has read the number and still wants it is
@@ -49,7 +53,10 @@ const LABEL = 'text-[10px] font-medium uppercase tracking-wide text-[#87999f]';
 
 export default function FlowReview({ flow, alreadyLive, confirmLabel, onConfirm, onClose }: Props) {
   const b = backtest(flow);
-  const blocked = b.blockers.length > 0;
+  const { missingFor } = usePlaybookInstalls();
+  const missing = missingFor(flow);
+  const playbookBlockers = missing.length ? [missingBlocker(missing)] : [];
+  const blocked = b.blockers.length > 0 || playbookBlockers.length > 0;
   const approver = flow.conditions.find(c => c.id === 'approval' && c.value)?.value;
 
   return (
@@ -79,7 +86,9 @@ export default function FlowReview({ flow, alreadyLive, confirmLabel, onConfirm,
         <div className="min-h-0 overflow-y-auto px-6 py-5 space-y-6">
 
           {/* ── 1. the answer ───────────────────────────────────────────── */}
-          <Verdict b={b} approver={approver} />
+          <Verdict b={b} approver={approver} extraBlockers={playbookBlockers} />
+
+          <ReviewPlaybooks flow={flow} label={LABEL} />
 
           {/* ── 2. the evidence ─────────────────────────────────────────── */}
           {b.matched > 0 && (
@@ -173,15 +182,16 @@ export default function FlowReview({ flow, alreadyLive, confirmLabel, onConfirm,
 // Blocked beats risky beats fine; only the winner is shown, so the dialog
 // never asks someone to weigh three notes against each other.
 
-function Verdict({ b, approver }: { b: Backtest; approver?: string }) {
+function Verdict({ b, approver, extraBlockers = [] }: { b: Backtest; approver?: string; extraBlockers?: string[] }) {
   const changes = b.actions.some(a => a.changesCustomerSystems);
   const loud = !b.isScheduled && b.matched > 600;
+  const blockers = [...b.blockers, ...extraBlockers];
 
-  if (b.blockers.length > 0) {
+  if (blockers.length > 0) {
     return (
       <Banner tone="block" icon={CircleSlash} title="This can't be turned on yet">
-        {b.blockers.length === 1 ? b.blockers[0] : (
-          <ul className="list-disc pl-4 space-y-0.5">{b.blockers.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        {blockers.length === 1 ? blockers[0] : (
+          <ul className="list-disc pl-4 space-y-0.5">{blockers.map((t, i) => <li key={i}>{t}</li>)}</ul>
         )}
       </Banner>
     );
@@ -250,6 +260,13 @@ function Tag({ icon: Icon, warn, children }: { icon: React.ElementType; warn?: b
       <Icon className="w-3 h-3" />{children}
     </span>
   );
+}
+
+/** What is missing, and the two ways out of it. */
+function missingBlocker(missing: MissingPlaybook[]): string {
+  const who = new Set(missing.flatMap(m => m.tenants)).size;
+  const what = missing.length === 1 ? `${missing[0].playbook} isn't` : `${missing.length} playbooks aren't`;
+  return `${what} installed for ${who} of the chosen customers. Install ${missing.length === 1 ? 'it' : 'them'} below, or take ${who === 1 ? 'that customer' : 'those customers'} out of Customers.`;
 }
 
 // ─── the rule, in the builder's three parts ──────────────────────────────────
