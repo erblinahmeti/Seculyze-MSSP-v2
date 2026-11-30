@@ -1,3 +1,4 @@
+import type { ActionId } from './flowRegister';
 import type { Attention } from './attention';
 import { ALERT_QUERIES } from './triageQueries';
 
@@ -47,12 +48,17 @@ export interface Finding {
 }
 
 /**
- * A recommended action the analyst approves or dismisses. Only actions the
- * console already has: a ticket, a notification, closing, opening Sentinel.
+ * A recommended action the analyst approves or dismisses: a ticket, a
+ * notification, closing, opening Sentinel — or `contain`, one of the Seculyze
+ * actions that runs a playbook in the customer's Sentinel (reset a password,
+ * block an IP). Which playbook depends on the customer's mapping, so a
+ * contain action asks the analyst to confirm it before it runs.
  */
 export interface DecisionAction {
   id: string;
-  kind: 'ticket' | 'notify' | 'close' | 'investigate';
+  kind: 'ticket' | 'notify' | 'close' | 'investigate' | 'contain';
+  /** For `contain`: the Seculyze action, which resolves to a playbook per customer. */
+  action?: ActionId;
   title: string;
   /** e.g. "ITSM", "Email". */
   channel: string;
@@ -158,6 +164,15 @@ export const notify = (to: string, why: string): DecisionAction => ({
   title: 'Send notification',
   channel: 'Email',
   target: { label: 'To', value: to },
+  why,
+});
+export const contain = (action: ActionId, title: string, target: { label: string; value: string }, why: string): DecisionAction => ({
+  id: action,
+  kind: 'contain',
+  action,
+  title,
+  channel: 'Sentinel playbook',
+  target,
   why,
 });
 export const closeFp = (why: string): DecisionAction => ({
@@ -449,6 +464,10 @@ const INCIDENTS: RedesignIncident[] = [
           happened: ['Sign-in from 185.220.101.44 (Tor) **41 min** after a Copenhagen sign-in', 'Inbox rule **Archive** and an OAuth consent added within **4 min**', 'Sessions revoked automatically at **10:14**'],
           how: ['MFA claim replayed from another device, issued **3h 10m** earlier', 'Client was **python-requests**, never seen for this account', 'Confidence **91%**, above the 80% containment threshold'],
           actions: [
+            contain('reset-password', 'Reset password', { label: 'User', value: 'finance-ops@puma.com' },
+              'The replayed token means the password may be known too. Revoking sessions stops what is running; a reset stops the next sign-in.'),
+            contain('block-ip', 'Block IP', { label: 'Address', value: '185.220.101.44' },
+              'A Tor exit node with 312 threat-intel reports, used for this attack. Blocking it costs nothing legitimate here.'),
             ticket('finance-ops@puma.com', 'Sessions are already revoked. The inbox rule, the app consent and what data left the tenant still need a person.'),
             notify('security-team@seculyze.com', 'A finance mailbox was taken over and used to pull files; the data owner and legal may need to know inside the reporting window.'),
           ],

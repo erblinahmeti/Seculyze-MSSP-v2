@@ -2,6 +2,7 @@ import type { Attention } from './attention';
 import type { LogEntry } from './IncidentLogs';
 import {
   closeFp,
+  contain,
   notify,
   ticket,
   type Analysis,
@@ -248,9 +249,23 @@ function buildAnalysis(i: MainIncident, p: Profile, acct: string, host: string |
   if (verdict === 'TruePositive') attack.push({ id: 'spread', lean: 'attack', title: `**${between(seed, 2, 9, 6)}** related entities in the same window`, means: 'The activity reaches beyond one account or device.', queryIds: ['activity'] });
   if (verdict === 'FalsePositive') away.push({ id: 'routine', lean: 'away', title: '**1** known admin workflow matches the activity', means: 'The trigger fits routine work for this entity, which removes the reason the alert fired.', queryIds: ['baseline'] });
 
+  // Containment for what the incident actually names, at most two: the device
+  // if there is one, the account, and the address only when there is no
+  // device to isolate. Each runs the customer's mapped playbook, which the
+  // panel asks the analyst to confirm before it runs.
+  const containment: DecisionAction[] = [
+    host && contain('isolate-device', 'Isolate device', { label: 'Device', value: host },
+      `Cuts ${host} off the network while responders look, so the activity can’t spread from it.`),
+    acct && contain('revoke-session', 'Revoke user session', { label: 'User', value: acct },
+      `Signs ${acct} out everywhere, so a stolen session stops working now rather than when it expires.`),
+    !host && ip && contain('block-ip', 'Block IP', { label: 'Address', value: ip },
+      `The address is tied to this activity. Blocking it stops the next attempt from the same place.`),
+  ].filter(Boolean).slice(0, 2) as DecisionAction[];
+
   const actions: DecisionAction[] =
     verdict === 'TruePositive'
       ? [
+          ...containment,
           ticket(acct || host || i.type, 'The activity is malicious and needs an owner. A ticket gets responders to contain it and confirm the scope.'),
           notify(SOC, `Confidence is ${confidence}%. Let the SOC on-call know so someone can act before the next window.`),
         ]
@@ -291,7 +306,9 @@ function buildAnalysis(i: MainIncident, p: Profile, acct: string, host: string |
     actions,
     findings: [...attack, ...unclear, ...away],
     queries,
-    footerNote: 'No playbook is available for this scenario — install or enable a matching playbook in Microsoft Sentinel to run one from here.',
+    // Only when nothing above runs a playbook — under a Revoke user session
+    // card it contradicted the card.
+    footerNote: containment.length ? undefined : 'No playbook is available for this scenario — install or enable a matching playbook in Microsoft Sentinel to run one from here.',
     changelog: ['Resolve analysed this incident', `Triage settled as ${verdict === 'TruePositive' ? 'true positive' : verdict === 'FalsePositive' ? 'false positive' : 'undetermined'} (${(confidence / 100).toFixed(2)})`],
   };
   return { analysis, summary };

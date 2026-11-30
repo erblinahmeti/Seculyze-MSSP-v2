@@ -56,6 +56,8 @@ import SimilarIncidentsSection from './SimilarIncidentsSection';
 import IncidentLogs, { type LogEntry } from './IncidentLogs';
 import { entityChipLabel, entityIcon, entityLabel, entityRank } from './entityTypes';
 import imgSentinelPng from 'figma:asset/a3774409e98c46ca03515e5bba6f515d1b11173c.png';
+import { PlaybookLine, PlaybookConfirm, containDone } from './IncidentPlaybookConfirm';
+import { usePlaybookInstalls } from './playbookInstalls';
 import type { Analysis, DecisionAction, Finding, IncidentAlert, Lean, RedesignIncident, Verdict } from './triageRedesignData';
 
 // ─── Incident panel, decision-first (AI Triage B) ────────────────────────────
@@ -231,6 +233,7 @@ const PRIMARY: Record<DecisionAction['kind'], { label: string; icon: typeof Chec
   notify: { label: 'Approve', icon: Check },
   close: { label: 'Approve', icon: Check },
   investigate: { label: 'Open in Sentinel', icon: ExternalLink },
+  contain: { label: 'Run', icon: Check },
 };
 
 const DONE: Record<DecisionAction['kind'], (act: DecisionAction) => string> = {
@@ -238,11 +241,14 @@ const DONE: Record<DecisionAction['kind'], (act: DecisionAction) => string> = {
   notify: act => `Approved · email sent to ${act.target?.value ?? 'recipient'}`,
   close: () => 'Approved · incident closed as false positive',
   investigate: () => 'Opened in Microsoft Sentinel',
+  // Depends on the customer's playbook — see containDone, which is used instead.
+  contain: act => `Approved · ${act.title}`,
 };
 
 function ActionCard({
   act,
   itsm,
+  client,
   state,
   needsConfirm,
   onApprove,
@@ -254,6 +260,8 @@ function ActionCard({
   act: DecisionAction;
   /** The tenant's ITSM, named on ticket actions instead of the generic "ITSM". */
   itsm?: string;
+  /** The customer, whose playbook mapping decides what a contain action runs. */
+  client: string;
   state: Decision;
   needsConfirm: boolean;
   onApprove: () => void;
@@ -263,6 +271,7 @@ function ActionCard({
   onUndo: () => void;
 }) {
   const [why, setWhy] = useState(false);
+  const { statusOf } = usePlaybookInstalls();
   const P = PRIMARY[act.kind];
   const settled = state === 'approved' || state === 'dismissed';
   return (
@@ -289,16 +298,23 @@ function ActionCard({
               </span>
             </p>
           )}
+          {act.kind === 'contain' && act.action && <PlaybookLine action={act.action} client={client} editable={state === 'open'} />}
         </div>
         {settled ? (
           <div className="shrink-0 flex items-center gap-3 pt-0.5">
             <span className={`inline-flex items-center gap-1.5 text-sm ${state === 'approved' ? 'text-[#1e7d8f]' : 'text-[#092E3F]/60'}`}>
               {state === 'approved' ? <Check className="w-4 h-4" /> : null}
-              {state === 'approved' ? DONE[act.kind](act) : 'Dismissed — not run'}
+              {state === 'approved'
+                ? act.kind === 'contain' && act.action ? containDone(act.title, act.action, client, statusOf) : DONE[act.kind](act)
+                : 'Dismissed — not run'}
             </span>
-            <button onClick={onUndo} className={`inline-flex items-center gap-1 ${T.meta} hover:text-[#092E3F]`}>
-              <Undo2 className="w-3.5 h-3.5" /> Undo
-            </button>
+            {/* A password reset or a block has happened in the customer's
+                systems; there is no undoing it from here. */}
+            {!(act.kind === 'contain' && state === 'approved') && (
+              <button onClick={onUndo} className={`inline-flex items-center gap-1 ${T.meta} hover:text-[#092E3F]`}>
+                <Undo2 className="w-3.5 h-3.5" /> Undo
+              </button>
+            )}
           </div>
         ) : (
           <div className="shrink-0 flex items-center gap-2">
@@ -310,7 +326,10 @@ function ActionCard({
         )}
       </div>
 
-      {state === 'confirming' && (
+      {state === 'confirming' && act.kind === 'contain' && act.action && (
+        <PlaybookConfirm action={act.action} title={act.title} client={client} onCancel={onCancel} onConfirm={onConfirm} Btn={Btn} />
+      )}
+      {state === 'confirming' && act.kind !== 'contain' && (
         <div className="mx-4 mb-2 flex items-center gap-3 px-3 py-2.5 rounded-[4px] border border-[var(--stroke)] bg-[#fafbfb]">
           <p className="flex-1 text-xs text-[#092E3F]">
             Close as <span className="font-bold">{act.target?.value}</span>? You are confirming a verdict the automation would not close on its own.
@@ -506,6 +525,7 @@ function AlertTriage({
   progress,
   summary,
   itsm,
+  client,
 }: {
   alert: IncidentAlert;
   phase: Phase;
@@ -519,8 +539,10 @@ function AlertTriage({
   /** The AI's summary of the whole incident, shown under the verdict. */
   summary: string;
   itsm?: string;
+  client: string;
 }) {
   const a = alert.analysis;
+  const { statusOf } = usePlaybookInstalls();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [decisions, setDecisions] = useState<Record<string, Decision>>({});
   const [changelog, setChangelog] = useState(a.changelog);
@@ -543,12 +565,13 @@ function AlertTriage({
     log(line);
     if (act.kind === 'close') onClosed(true);
     if (act.kind === 'investigate') onSentinel();
-    else toast.success(DONE[act.kind](act));
+    else toast.success(act.kind === 'contain' && act.action ? containDone(act.title, act.action, client, statusOf) : DONE[act.kind](act));
   };
   // Approve all: every open action except Investigate, which only opens
   // Sentinel and is no use in a batch. Asked once, listing what will run,
   // since a ticket and an email can't be taken back.
-  const runnable = a.actions.filter(act => decision(act.id) === 'open' && act.kind !== 'investigate');
+  // Contain actions stay out too: each one asks which playbook it runs first.
+  const runnable = a.actions.filter(act => decision(act.id) === 'open' && act.kind !== 'investigate' && act.kind !== 'contain');
   const describe = (act: DecisionAction) =>
     act.kind === 'ticket'
       ? `Create a ticket in ${itsm ?? 'the ITSM'} about ${act.target?.value}`
@@ -658,8 +681,9 @@ function AlertTriage({
               key={act.id}
               act={act}
               itsm={itsm}
+              client={client}
               state={decision(act.id)}
-              needsConfirm={act.kind === 'close' && a.confidence < a.threshold}
+              needsConfirm={act.kind === 'contain' || (act.kind === 'close' && a.confidence < a.threshold)}
               onApprove={() => set(act.id, 'confirming')}
               onConfirm={() => approve(act)}
               onCancel={() => set(act.id, 'open')}
@@ -1464,6 +1488,7 @@ export default function IncidentTriageSidebarV2({
                   progress={{ steps: analysisSteps, current: step }}
                   summary={incident.summary}
                   itsm={itsm}
+                  client={incident.client}
                 />
               </>
             )}
