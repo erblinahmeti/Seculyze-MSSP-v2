@@ -1,4 +1,5 @@
 import PlaybookMapping from './PlaybookMapping';
+import { takeRequestedPlaybooks } from './playbookInstalls';
 import { useState, useMemo } from 'react';
 import { toast } from 'sonner@2.0.3';
 import {
@@ -73,7 +74,9 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState<Group | 'all'>('all');
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('recommended');
+  // An incident's "Map in the Playbooks table" lands here, at that action.
+  const [wantedAction] = useState(() => (lockBuilder === 'C' ? takeRequestedPlaybooks() : null));
+  const [tab, setTab] = useState<Tab>(wantedAction ? 'playbooks' : 'recommended');
   // `null` is closed; a string scopes the log to that flow, '' to everything.
   const [auditFor, setAuditFor] = useState<string | null>(null);
   const [view, setView] = useState<View>('list');
@@ -395,7 +398,7 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
           </>
         )}
 
-        {tab === 'playbooks' && <PlaybookMapping />}
+        {tab === 'playbooks' && <PlaybookMapping initialAction={wantedAction} />}
 
         {tab === 'mine' && (
           <>

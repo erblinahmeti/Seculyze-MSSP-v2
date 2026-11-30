@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { toast } from 'sonner@2.0.3';
 import IncidentDetail from './IncidentDetail';
 import IncidentTriageSidebarV2 from './IncidentTriageSidebarV2';
+import { requestPlaybooks } from './playbookInstalls';
 import { toPanelIncident } from './mainIncidentPanel';
 import MultiIncidentAnalysisSidebar from './MultiIncidentAnalysisSidebar';
 import IncidentMetricCards from './IncidentMetricCards';
@@ -4469,6 +4470,7 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                 autoStart={detailRun.phase === 'analyzing'}
                 onAnalyze={() => startAnalysis(detail)}
                 onClose={() => setSelectedIncidentDetail(null)}
+                onOpenPlaybooks={onNavigate ? action => { requestPlaybooks(action); onNavigate('response-flows-c'); } : undefined}
               />
             );
           }

@@ -117,6 +117,22 @@ function initialTheirs(tenant: string, action: ActionId): string | null {
   return theirs.find(n => names.some(x => n.endsWith(x))) ?? theirs[0] ?? null;
 }
 
+// ─── opening the Playbooks tab from somewhere else ───────────────────────────
+//
+// An incident links to the Playbooks table at one action. The page lives on
+// another route, so the link leaves a note here and the flows page picks it
+// up when it mounts — rather than threading a new parameter through the app's
+// router for one link.
+
+let wantedAction: ActionId | null = null;
+export function requestPlaybooks(action: ActionId) { wantedAction = action; }
+/** Read once: the action the Playbooks tab should open at, if one was asked for. */
+export function takeRequestedPlaybooks(): ActionId | null {
+  const a = wantedAction;
+  wantedAction = null;
+  return a;
+}
+
 // ─── the store ───────────────────────────────────────────────────────────────
 
 const installed = new Set<string>();
@@ -135,7 +151,7 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 /** Re-renders the caller whenever an install moves or a mapping changes. */
 export function usePlaybookInstalls() {
   useSyncExternalStore(subscribe, () => version);
-  return { missingFor, progressOf, install, statusOf, mapTo, switchToOurs, isPending };
+  return { missingFor, progressOf, install, statusOf, mapTo, switchToOurs, isPending, sameNameElsewhere, mapEach };
 }
 
 function hash(s: string): number {
@@ -170,6 +186,33 @@ function statusOf(tenant: string, action: ActionId): Resolution {
 function mapTo(tenant: string, action: ActionId, playbook: string) {
   mapped.set(`${tenant}::${action}`, playbook);
   emit();
+}
+
+/** Several customers at once, each to its own playbook — "apply to all". */
+function mapEach(action: ActionId, pairs: { tenant: string; playbook: string }[]) {
+  pairs.forEach(p => mapped.set(`${p.tenant}::${action}`, p.playbook));
+  emit();
+}
+
+/**
+ * The name a playbook has without the customer's prefix — "Nike-IsolateHost"
+ * and "IsolateHost" are the same playbook deployed two ways.
+ */
+export const baseName = (tenant: string, playbook: string) =>
+  playbook.startsWith(`${slug(tenant)}-`) ? playbook.slice(slug(tenant).length + 1) : playbook;
+
+/**
+ * Other customers with a playbook of the same name, prefixed or not, that the
+ * action is not already pointed at. What "apply to all" can honestly offer
+ * for a customer's own playbook: the rest have nothing by that name.
+ */
+function sameNameElsewhere(action: ActionId, fromTenant: string, playbook: string, among: string[]) {
+  const base = baseName(fromTenant, playbook);
+  return among
+    .filter(t => t !== fromTenant)
+    .map(t => ({ tenant: t, playbook: theirPlaybooksOf(t).find(p => baseName(t, p) === base) }))
+    .filter((x): x is { tenant: string; playbook: string } => !!x.playbook)
+    .filter(x => { const r = statusOf(x.tenant, action); return !(r.kind === 'theirs' && r.playbook === x.playbook); });
 }
 
 /** Back to Seculyze's — installing it first where it is not there yet. */

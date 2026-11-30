@@ -35,9 +35,12 @@ const SEL =
 
 const count = (rs: Resolution[], k: Resolution['kind']) => rs.filter(r => r.kind === k).length;
 
-export default function PlaybookMapping() {
+export default function PlaybookMapping({ initialAction = null }: {
+  /** Opened from an incident: start with this action's customers showing. */
+  initialAction?: ActionId | null;
+}) {
   const { statusOf } = usePlaybookInstalls();
-  const [open, setOpen] = useState<ActionId | null>(null);
+  const [open, setOpen] = useState<ActionId | null>(initialAction);
 
   return (
     <>

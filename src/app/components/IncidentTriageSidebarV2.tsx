@@ -56,8 +56,9 @@ import SimilarIncidentsSection from './SimilarIncidentsSection';
 import IncidentLogs, { type LogEntry } from './IncidentLogs';
 import { entityChipLabel, entityIcon, entityLabel, entityRank } from './entityTypes';
 import imgSentinelPng from 'figma:asset/a3774409e98c46ca03515e5bba6f515d1b11173c.png';
-import { PlaybookLine, PlaybookConfirm, containDone } from './IncidentPlaybookConfirm';
+import { PlaybookLine, PlaybookConfirm, PlaybookLinksProvider, containDone } from './IncidentPlaybookConfirm';
 import { usePlaybookInstalls } from './playbookInstalls';
+import type { ActionId } from './flowRegister';
 import type { Analysis, DecisionAction, Finding, IncidentAlert, Lean, RedesignIncident, Verdict } from './triageRedesignData';
 
 // ─── Incident panel, decision-first (AI Triage B) ────────────────────────────
@@ -1174,6 +1175,7 @@ export default function IncidentTriageSidebarV2({
   onAnalyze,
   pinId = 'incident-triage-b',
   logEntries,
+  onOpenPlaybooks,
 }: {
   incident: RedesignIncident;
   onClose: () => void;
@@ -1187,6 +1189,8 @@ export default function IncidentTriageSidebarV2({
   pinId?: string;
   /** Logs written by the page, instead of the test page's fixtures. */
   logEntries?: LogEntry[];
+  /** Opens the Playbooks table at an action — from a containment card. */
+  onOpenPlaybooks?: (action: ActionId) => void;
 }) {
   const workspace = useWorkspace();
   const itsm = TENANT_ITSM[incident.client];
@@ -1478,6 +1482,7 @@ export default function IncidentTriageSidebarV2({
             <SectionHeader icon={Sparkles} iconCls="text-[#2A96A8]" title="AI Analysis & Recommendations" open={sections.triage} onToggle={() => toggle('triage')} />
             {sections.triage && (
               <>
+                <PlaybookLinksProvider value={{ mssp: workspace.scope === 'mssp', openTable: onOpenPlaybooks }}>
                 <AlertTriage
                   alert={lead}
                   phase={phase}
@@ -1490,6 +1495,7 @@ export default function IncidentTriageSidebarV2({
                   itsm={itsm}
                   client={incident.client}
                 />
+                </PlaybookLinksProvider>
               </>
             )}
           </div>
