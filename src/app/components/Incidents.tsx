@@ -2,8 +2,11 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { toast } from 'sonner@2.0.3';
 import IncidentDetail from './IncidentDetail';
 import IncidentTriageSidebarV2 from './IncidentTriageSidebarV2';
-import { requestPlaybooks } from './playbookInstalls';
+import { requestPlaybooks, usePlaybookInstalls, TABLE_ACTION } from './playbookInstalls';
+import FirstRunPlaybook, { type FirstRunItem } from './FirstRunPlaybook';
+import type { ActionId } from './flowRegister';
 import { toPanelIncident } from './mainIncidentPanel';
+import { contain, ticket, type DecisionAction } from './triageRedesignData';
 import MultiIncidentAnalysisSidebar from './MultiIncidentAnalysisSidebar';
 import IncidentMetricCards from './IncidentMetricCards';
 import { useWorkspace } from './WorkspaceContext';
@@ -11,9 +14,10 @@ import Switch from './Switch';
 import { ATTENTION_BADGE } from './attention';
 import { STATUS_DOT } from './status';
 import { formatDateTime } from './dates';
-import { 
-  Search, 
-  Calendar, 
+import {
+  ChevronRight,
+  Search,
+  Calendar,
   Filter, 
   Columns3, 
   Undo2,
@@ -795,9 +799,13 @@ const actionCta = (a: ResolveAction) => ACTION_CTA[a.id] ?? a.label.split(' ')[0
 function getResolveActions(incident: Incident): ResolveAction[] {
   const has = (t: EntityType) => incident.entities.some(e => e.type === t);
   const type = incident.type.toLowerCase();
-  const user = incident.entities.find(e => e.type === 'Account' || e.type === 'Mailbox')?.value;
-  const host = incident.entities.find(e => e.type === 'Host')?.value;
-  const ip = incident.entities.find(e => e.type === 'IP')?.value;
+  // `name` — these read `.value`, which entities don't have, so every action's
+  // target was empty and the expanded list never said what it would act on.
+  const user = incident.entities.find(e => e.type === 'Account' || e.type === 'Mailbox')?.name;
+  const host = incident.entities.find(e => e.type === 'Host')?.name;
+  // Never a private address: blocking 192.168.x.x cuts off a machine inside the
+  // customer's own network, not an attacker.
+  const ip = incident.entities.find(e => e.type === 'IP' && !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(e.name))?.name;
   const acts: ResolveAction[] = [];
   const list = allAttentions(incident);
 
@@ -836,6 +844,41 @@ function getResolveActions(incident: Incident): ResolveAction[] {
   }
   acts.push({ id: 'ticket', label: 'Create ticket', tier: 'low', closes: false });
   return acts;
+}
+
+// ─── The same actions in the incident panel ──────────────────────────────────
+// The panel used to write its own recommendations, so a row could isolate a
+// device while the panel it opened recommended revoking a session and knew
+// nothing of the isolation. For a true positive the panel now shows exactly
+// the table's list, under the same ids, so what ran in one is done in the
+// other. Returns null when an action has no panel form (tune, reclassify) —
+// those incidents keep the panel's own list.
+const TARGET_LABEL: Record<string, string> = { isolate: 'Device', 'block-ip': 'Address' };
+const WHY: Record<string, string> = {
+  isolate: 'Cuts the device off the network while responders look, so the activity can’t spread from it. It doesn’t close the incident — someone has to confirm the device is clean.',
+  'block-user': 'Stops the account signing in anywhere while the attempts continue.',
+  disable: 'Takes the account out of use until someone has checked what it did.',
+  revoke: 'Signs the account out everywhere, so a stolen session stops working now rather than when it expires.',
+  'block-ip': 'The address is tied to this activity. Blocking it stops the next attempt from the same place.',
+};
+function panelActions(incident: Incident, acts: ResolveAction[]): DecisionAction[] | null {
+  const out: DecisionAction[] = [];
+  for (const a of acts) {
+    if (TABLE_ACTION[a.id]) {
+      const c = contain(TABLE_ACTION[a.id], a.label, { label: TARGET_LABEL[a.id] ?? 'User', value: a.target ?? '' }, WHY[a.id] ?? '');
+      out.push({ ...c, id: a.id, target: a.target ? c.target : undefined });
+    } else if (a.id === 'ticket') {
+      const who = incident.entities.find(e => e.type === 'Account' || e.type === 'Mailbox')?.name ?? incident.type;
+      out.push(ticket(who, 'The activity is malicious and needs an owner. A ticket gets responders to confirm the scope.'));
+    } else if (a.id === 'investigate') {
+      out.push({
+        id: 'investigate', kind: 'investigate', title: 'Investigate in Sentinel', channel: 'Sentinel',
+        target: a.target ? { label: 'Start with', value: a.target } : undefined,
+        why: 'Some of what happened is still unknown. The raw events in Sentinel are where to look.',
+      });
+    } else return null;
+  }
+  return out;
 }
 
 // ─── Per-incident Resolve lifecycle ──────────────────────────────────────────
@@ -1056,33 +1099,53 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
 
   // Run one proposed action. Whether the incident then closes depends on the
   // action: containing an identity finishes the job, isolating a device does not.
-  const runAction = (incident: Incident, action: ResolveAction) => {
+  const runActionNow = (incident: Incident, action: ResolveAction) => {
     const cur = getRun(incident.id);
     if (cur.done.includes(action.id)) return;
     setRun(incident.id, { phase: 'executing', log: [...cur.log, `Running ${action.label}…`] });
-    setTimeout(() => {
-      const done = [...cur.done, action.id];
-      const all = getResolveActions(incident);
-      const ranAnyOpenEnded = all.filter(a => done.includes(a.id)).some(a => !a.closes);
-      const everyActionRun = all.filter(a => !a.manualOnly).every(a => done.includes(a.id));
-      const shouldClose = !ranAnyOpenEnded && action.closes;
-      const log = [...cur.log, `${action.label}${action.target ? ` — ${action.target}` : ''} completed`];
-      if (shouldClose) {
-        log.push(`Incident closed automatically after ${action.label.toLowerCase()}`);
-        setRun(incident.id, { phase: 'closed', done, log, closedBy: 'resolve' });
-        toast.success(`${incident.incidentNumber} closed — ${action.label.toLowerCase()} completed`);
-      } else {
-        log.push('Incident kept open for analyst verification');
-        setRun(incident.id, { phase: everyActionRun ? 'open' : 'partial', done, log });
-        toast.success(`${action.label} completed — ${incident.incidentNumber} stays open for verification`);
-      }
-    }, DEMO_ACTION_MS);
+    setTimeout(() => settle(incident, action, cur, true), DEMO_ACTION_MS);
+  };
+
+  // Where an incident stands once an action has run — from the table or from
+  // the incident panel, which share one list of actions and one record of
+  // what has run, so the two can never disagree about it.
+  const settle = (incident: Incident, action: ResolveAction, cur: RunState, announce: boolean) => {
+    const done = [...cur.done, action.id];
+    const all = getResolveActions(incident);
+    const ranAnyOpenEnded = all.filter(a => done.includes(a.id)).some(a => !a.closes);
+    const everyActionRun = all.filter(a => !a.manualOnly).every(a => done.includes(a.id));
+    const shouldClose = !ranAnyOpenEnded && action.closes;
+    const log = [...cur.log, `${action.label}${action.target ? ` — ${action.target}` : ''} completed`];
+    if (shouldClose) {
+      log.push(`Incident closed automatically after ${action.label.toLowerCase()}`);
+      setRun(incident.id, { phase: 'closed', done, log, closedBy: 'resolve' });
+      if (announce) toast.success(`${incident.incidentNumber} closed — ${action.label.toLowerCase()} completed`);
+    } else {
+      log.push(everyActionRun ? 'Incident kept open for analyst verification' : 'Incident kept open — more actions to run');
+      setRun(incident.id, { phase: everyActionRun ? 'open' : 'partial', done, log });
+      if (announce) toast.success(`${action.label} completed — ${incident.incidentNumber} stays open`);
+    }
+  };
+
+  /** Ran from the incident panel: record it here without running it again. */
+  const markDone = (incident: Incident, id: string) => {
+    const cur = getRun(incident.id);
+    const action = getResolveActions(incident).find(a => a.id === id);
+    if (!action || cur.done.includes(id)) return;
+    settle(incident, action, cur, false);
+  };
+  /** Undone in the panel (a ticket, never a containment). */
+  const markUndone = (incident: Incident, id: string) => {
+    const cur = getRun(incident.id);
+    if (!cur.done.includes(id) || cur.phase === 'closed') return;
+    const done = cur.done.filter(x => x !== id);
+    setRun(incident.id, { done, phase: done.length ? 'partial' : 'ready' });
   };
 
   // Variant B. Runs every automatic action back to back, reporting n of m as it
   // goes. manualOnly actions (reclassification) are deliberately excluded — a
   // bulk button must never change a classification on the analyst's behalf.
-  const runAllActions = (incident: Incident) => {
+  const runAllActionsNow = (incident: Incident) => {
     const cur = getRun(incident.id);
     const queue = getResolveActions(incident).filter(a => !a.manualOnly && !cur.done.includes(a.id));
     if (queue.length === 0) return;
@@ -1122,9 +1185,46 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
     step(0);
   };
 
+  // ── First run of a containment action for a customer ──
+  // One click on "Isolate device" runs a playbook in the customer's own
+  // environment. Until someone has confirmed which playbook that is for this
+  // customer, the click stops once at FirstRunPlaybook; after that it runs.
+  const { isConfirmed } = usePlaybookInstalls();
+  const [firstRun, setFirstRun] = useState<{
+    client: string; items: FirstRunItem[]; label: string; then: () => void;
+  } | null>(null);
+  const unconfirmed = (incident: Incident, acts: ResolveAction[]): FirstRunItem[] =>
+    acts
+      .filter(a => TABLE_ACTION[a.id] && !isConfirmed(incident.client.name, TABLE_ACTION[a.id]))
+      .map(a => ({ action: TABLE_ACTION[a.id], label: a.label, target: a.target }));
+  const openPlaybooks = onNavigate
+    ? (action: ActionId) => { setFirstRun(null); requestPlaybooks(action); onNavigate('response-flows-c'); }
+    : undefined;
+
+  const runAction = (incident: Incident, action: ResolveAction) => {
+    const items = unconfirmed(incident, [action]);
+    if (!items.length) return runActionNow(incident, action);
+    setFirstRun({
+      client: incident.client.name, items,
+      label: `Confirm and ${actionCta(action).toLowerCase()}`,
+      then: () => runActionNow(incident, action),
+    });
+  };
+  const runAllActions = (incident: Incident) => {
+    const cur = getRun(incident.id);
+    const queue = getResolveActions(incident).filter(a => !a.manualOnly && !cur.done.includes(a.id));
+    const items = unconfirmed(incident, queue);
+    if (!items.length) return runAllActionsNow(incident);
+    setFirstRun({
+      client: incident.client.name, items,
+      label: `Confirm and run all ${queue.length}`,
+      then: () => runAllActionsNow(incident),
+    });
+  };
+
   // The analyst's own close. Reached from the sidebar after an action left the
   // incident open — verification is a human judgement, so Resolve never does it.
-  const closeIncident = (incident: Incident) => {
+  const closeIncident = (incident: Incident, announce = true) => {
     const cur = getRun(incident.id);
     if (cur.phase === 'closed') return;
     setRun(incident.id, {
@@ -1132,7 +1232,7 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
       closedBy: 'analyst',
       log: [...cur.log, 'Verified by analyst — incident closed'],
     });
-    toast.success(`${incident.incidentNumber} closed`);
+    if (announce) toast.success(`${incident.incidentNumber} closed`);
   };
 
   const [activeQuickAction, setActiveQuickAction] = useState<string | null>(null);
@@ -3412,11 +3512,33 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                             );
                           }
                           if (run.phase === 'open' || run.phase === 'partial') {
-                            // Left open on purpose — the follow-up is the CTA.
+                            // Some ran. If others are left, the row keeps going
+                            // with the next one — it used to say "Verify & close"
+                            // here with two actions still waiting. Only once
+                            // everything has run and the incident is left open
+                            // (isolating a device doesn't finish the job) is
+                            // verifying the next step. It opens the panel, where
+                            // what ran is ticked and Close incident sits on top.
+                            const left = actions.filter(a => !a.manualOnly && !run.done.includes(a.id));
+                            if (left.length > 0) {
+                              const next = left[0];
+                              return (
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); runAction(incident, next); }}
+                                  className={CTA}
+                                  title={next.target ? `${next.label} — ${next.target}` : next.label}
+                                >
+                                  <span className="font-normal text-[#87999f]">Next</span>
+                                  {next.label}
+                                </button>
+                              );
+                            }
                             return (
-                              <button onClick={open} className={CTA} title={run.log.join(' · ')}>
+                              // The chevron says it opens something — the panel, where
+                              // what ran is ticked and Close incident sits on top.
+                              <button onClick={open} className={`${STATUS} gap-0.5`} title={run.log.join(' · ')}>
                                 Verify &amp; close
-                                <span className="text-[#87999f]">{run.done.length}/{actions.filter(a => !a.manualOnly).length}</span>
+                                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                               </button>
                             );
                           }
@@ -3521,8 +3643,12 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                           {(() => {
                             const run = getRun(incident.id);
                             const actions = getResolveActions(incident);
-                            const more = actions.length - 1;
-                            if (run.phase !== 'ready' || variant === 'run-all' || more < 1) return null;
+                            // Before anything ran: the rest of the plan. Part-way
+                            // through: what is left beyond the Next button.
+                            const more = run.phase === 'partial'
+                              ? actions.filter(a => !a.manualOnly && !run.done.includes(a.id)).length - 1
+                              : actions.length - 1;
+                            if ((run.phase !== 'ready' && run.phase !== 'partial') || variant === 'run-all' || more < 1) return null;
                             return (
                               <button
                                 onClick={(e) => { e.stopPropagation(); toggleActionRow(incident.id); }}
@@ -3691,7 +3817,7 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                     </td>
                     )}
                   </tr>
-                  {openActionRows.includes(incident.id) && getRun(incident.id).phase === 'ready' && (() => {
+                  {openActionRows.includes(incident.id) && ['ready', 'partial'].includes(getRun(incident.id).phase) && (() => {
                     const actions = getResolveActions(incident);
                     const run = getRun(incident.id);
                     return (
@@ -3699,9 +3825,29 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                         <td colSpan={20} className="px-4 pb-3 pt-0 border-b border-gray-100">
                           <div className="flex justify-end">
                             <div className="w-full max-w-[520px] border border-[var(--stroke)] rounded-[8px] bg-white overflow-hidden">
-                              <p className={GRID_HEAD}>
-                                {FEATURE} recommends {actions.length} action{actions.length !== 1 ? 's' : ''}
-                              </p>
+                              <div className={`${GRID_HEAD} flex items-center justify-between gap-3`}>
+                                <span>{FEATURE} recommends {actions.length} action{actions.length !== 1 ? 's' : ''}</span>
+                                {/* Every action left that Resolve may take on its own —
+                                    reclassifying stays the analyst's call, so it's
+                                    never in the batch. Asks once for any playbook
+                                    nobody has confirmed for this customer yet. */}
+                                {(() => {
+                                  const left = actions.filter(a => !a.manualOnly && !run.done.includes(a.id));
+                                  if (left.length < 2) return null;
+                                  return (
+                                    <button
+                                      onClick={(e) => { e.stopPropagation(); runAllActions(incident); }}
+                                      title={left.map(a => a.label).join(' · ')}
+                                      // Secondary, like each row's own button — not the
+                                      // one primary thing on the page.
+                                      className="shrink-0 px-2.5 py-1 rounded-[8px] text-[11px] font-medium normal-case tracking-normal
+                                                 bg-white border border-[var(--stroke)] text-[#092E3F] hover:bg-[#092E3F] hover:text-white transition-colors"
+                                    >
+                                      Run all {left.length}
+                                    </button>
+                                  );
+                                })()}
+                              </div>
                               <div className="divide-y divide-gray-100">
                                 {actions.map(a => {
                                   const ran = run.done.includes(a.id);
@@ -4436,6 +4582,17 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
         )}
 
         {/* Incident Detail Panel */}
+        {firstRun && (
+          <FirstRunPlaybook
+            client={firstRun.client}
+            items={firstRun.items}
+            confirmLabel={firstRun.label}
+            onConfirm={() => { const go = firstRun.then; setFirstRun(null); go(); }}
+            onCancel={() => setFirstRun(null)}
+            onOpenTable={openPlaybooks}
+          />
+        )}
+
         {selectedIncidentDetail && (() => {
           const detail = selectedIncidentDetail;
           const detailRun = getRun(detail.id);
@@ -4458,10 +4615,22 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
               attention: detail.attention,
               also: detail.also,
             });
+            // One list: for a true positive the panel shows the table's actions.
+            const lead = panel.alerts[0];
+            const shared = lead?.analysis.verdict === 'TruePositive' ? panelActions(detail, detailActions) : null;
+            const panelIncident = shared
+              ? { ...panel, alerts: [{ ...lead, analysis: { ...lead.analysis, actions: shared,
+                  footerNote: shared.some(a => a.kind === 'contain') ? undefined : lead.analysis.footerNote } }, ...panel.alerts.slice(1)] }
+              : panel;
             return (
               <IncidentTriageSidebarV2
                 key={detail.id}
-                incident={panel}
+                incident={panelIncident}
+                doneActions={shared ? detailRun.done : undefined}
+                onActionDone={shared ? id => markDone(detail, id) : undefined}
+                onActionUndone={shared ? id => markUndone(detail, id) : undefined}
+                awaitingVerification={!!shared && detailRun.phase === 'open'}
+                onIncidentClosed={() => closeIncident(detail, false)}
                 logEntries={panel.logEntries}
                 pinId="incidents-main"
                 // The table's Resolve state decides where the analysis starts:
@@ -4470,7 +4639,7 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                 autoStart={detailRun.phase === 'analyzing'}
                 onAnalyze={() => startAnalysis(detail)}
                 onClose={() => setSelectedIncidentDetail(null)}
-                onOpenPlaybooks={onNavigate ? action => { requestPlaybooks(action); onNavigate('response-flows-c'); } : undefined}
+                onOpenPlaybooks={openPlaybooks}
               />
             );
           }

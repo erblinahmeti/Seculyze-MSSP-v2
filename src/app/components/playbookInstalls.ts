@@ -62,6 +62,18 @@ export const MAPPABLE_ACTIONS = Object.keys(ACTION_PLAYBOOK) as ActionId[];
 /** Seculyze's own playbook for an action that can be mapped. */
 export const ourPlaybookOf = (action: ActionId) => ACTION_PLAYBOOK[action]!;
 
+/**
+ * The incidents table names its actions its own way ("Block user",
+ * "Revoke sessions"); these are the Seculyze actions they run.
+ */
+export const TABLE_ACTION: Record<string, ActionId> = {
+  isolate: 'isolate-device',
+  'block-user': 'disable-user',
+  disable: 'disable-user',
+  revoke: 'revoke-session',
+  'block-ip': 'block-ip',
+};
+
 /** The playbook one action needs, or null for one that needs none (or none picked yet). */
 export function playbookOf(action: ActionId, param?: string): string | null {
   if (action === 'run-playbook') return param ? PLAYBOOK_BY_ID[param]?.name ?? null : null;
@@ -143,6 +155,14 @@ const pending = new Set<string>();
 const mapped = new Map<string, string>();
 /** Customers moved off their starting mapping, so it does not come back. */
 const cleared = new Set<string>();
+/**
+ * Mappings a person has looked at and accepted — on the Playbooks page, in the
+ * first-run pop-up on the incidents table, or by choosing a playbook anywhere.
+ * Until then an action asks which playbook it should run the first time it is
+ * used for that customer. Seculyze's default and the starting mappings are
+ * unconfirmed: nobody chose them.
+ */
+const confirmed = new Set<string>();
 let version = 0;
 const listeners = new Set<() => void>();
 const emit = () => { version++; listeners.forEach(l => l()); };
@@ -151,7 +171,10 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 /** Re-renders the caller whenever an install moves or a mapping changes. */
 export function usePlaybookInstalls() {
   useSyncExternalStore(subscribe, () => version);
-  return { missingFor, progressOf, install, statusOf, mapTo, switchToOurs, isPending, sameNameElsewhere, mapEach };
+  return {
+    missingFor, progressOf, install, statusOf, mapTo, switchToOurs, isPending, sameNameElsewhere, mapEach,
+    isConfirmed, confirm,
+  };
 }
 
 function hash(s: string): number {
@@ -185,12 +208,23 @@ function statusOf(tenant: string, action: ActionId): Resolution {
 
 function mapTo(tenant: string, action: ActionId, playbook: string) {
   mapped.set(`${tenant}::${action}`, playbook);
+  confirmed.add(`${tenant}::${action}`);
+  emit();
+}
+
+function isConfirmed(tenant: string, action: ActionId) {
+  return confirmed.has(`${tenant}::${action}`);
+}
+
+/** Accept what the action resolves to now, for these customers. */
+function confirm(tenants: string[], action: ActionId) {
+  tenants.forEach(t => confirmed.add(`${t}::${action}`));
   emit();
 }
 
 /** Several customers at once, each to its own playbook — "apply to all". */
 function mapEach(action: ActionId, pairs: { tenant: string; playbook: string }[]) {
-  pairs.forEach(p => mapped.set(`${p.tenant}::${action}`, p.playbook));
+  pairs.forEach(p => { mapped.set(`${p.tenant}::${action}`, p.playbook); confirmed.add(`${p.tenant}::${action}`); });
   emit();
 }
 
@@ -217,7 +251,7 @@ function sameNameElsewhere(action: ActionId, fromTenant: string, playbook: strin
 
 /** Back to Seculyze's — installing it first where it is not there yet. */
 function switchToOurs(tenants: string[], action: ActionId) {
-  tenants.forEach(t => { mapped.delete(`${t}::${action}`); cleared.add(`${t}::${action}`); });
+  tenants.forEach(t => { mapped.delete(`${t}::${action}`); cleared.add(`${t}::${action}`); confirmed.add(`${t}::${action}`); });
   const ours = ourPlaybookOf(action);
   const need = tenants.filter(t => !isInstalled(t, ours));
   emit();

@@ -272,13 +272,16 @@ function ActionCard({
   onUndo: () => void;
 }) {
   const [why, setWhy] = useState(false);
-  const { statusOf } = usePlaybookInstalls();
+  const { statusOf, isConfirmed } = usePlaybookInstalls();
   // Set once the analyst opened Change on the playbook line: they have seen
   // which playbook runs and could have picked another, so Run runs. Asking
   // again was the same question twice. Not set up still asks — there is
   // nothing to run until a playbook is chosen.
   const [playbookReviewed, setPlaybookReviewed] = useState(false);
-  const skipConfirm = act.kind === 'contain' && act.action && playbookReviewed
+  // Confirmed already — on the Playbooks page, the table's first-run pop-up
+  // or an earlier run — counts the same as having opened Change.
+  const skipConfirm = act.kind === 'contain' && act.action
+    && (playbookReviewed || isConfirmed(client, act.action))
     && statusOf(client, act.action).kind !== 'none';
   const P = PRIMARY[act.kind];
   const settled = state === 'approved' || state === 'dismissed';
@@ -534,6 +537,11 @@ function AlertTriage({
   summary,
   itsm,
   client,
+  doneActions,
+  onActionDone,
+  onActionUndone,
+  awaitingVerification,
+  onRequestClose,
 }: {
   alert: IncidentAlert;
   phase: Phase;
@@ -548,11 +556,29 @@ function AlertTriage({
   summary: string;
   itsm?: string;
   client: string;
+  /** Actions already run from the incidents table — same ids as these cards. */
+  doneActions?: string[];
+  /** Tells the table an action ran here, so its row moves on too. */
+  onActionDone?: (id: string) => void;
+  onActionUndone?: (id: string) => void;
+  /** Everything ran and the incident was left open for someone to check. */
+  awaitingVerification?: boolean;
+  onRequestClose?: () => void;
 }) {
   const a = alert.analysis;
-  const { statusOf } = usePlaybookInstalls();
+  const { statusOf, confirm } = usePlaybookInstalls();
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [decisions, setDecisions] = useState<Record<string, Decision>>({});
+  const [decisions, setDecisions] = useState<Record<string, Decision>>(
+    () => Object.fromEntries((doneActions ?? []).map(id => [id, 'approved' as Decision])));
+  // The table can run an action while this panel is open beside it (pinned).
+  const doneKey = (doneActions ?? []).join('|');
+  useEffect(() => {
+    if (!doneActions?.length) return;
+    setDecisions(d => {
+      const missing = doneActions.filter(id => d[id] !== 'approved');
+      return missing.length ? { ...d, ...Object.fromEntries(missing.map(id => [id, 'approved' as Decision])) } : d;
+    });
+  }, [doneKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [changelog, setChangelog] = useState(a.changelog);
   const [confirmAll, setConfirmAll] = useState(false);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -569,6 +595,9 @@ function AlertTriage({
 
   const approve = (act: DecisionAction) => {
     set(act.id, 'approved');
+    // Running it is accepting its playbook — it won't be asked for again.
+    if (act.kind === 'contain' && act.action) confirm([client], act.action);
+    onActionDone?.(act.id);
     const line = `Analyst approved: ${act.title}${act.target ? ` (${act.target.value})` : ''}`;
     log(line);
     if (act.kind === 'close') onClosed(true);
@@ -591,6 +620,7 @@ function AlertTriage({
   const approveAll = () => {
     runnable.forEach(act => {
       set(act.id, 'approved');
+      onActionDone?.(act.id);
       log(`Analyst approved: ${act.title}${act.target ? ` (${act.target.value})` : ''}`);
       if (act.kind === 'close') onClosed(true);
     });
@@ -605,6 +635,7 @@ function AlertTriage({
   const undo = (act: DecisionAction) => {
     const was = decision(act.id);
     set(act.id, 'open');
+    if (was === 'approved') onActionUndone?.(act.id);
     setChangelog(l => l.filter(x => !x.startsWith(was === 'approved' ? `Analyst approved: ${act.title}` : `Analyst dismissed: ${act.title}`)));
     if (act.kind === 'close' && was === 'approved') onClosed(false);
   };
@@ -679,6 +710,17 @@ function AlertTriage({
                 Approve all {runnable.length}
               </Btn>
             </div>
+          </div>
+        )}
+        {awaitingVerification && (
+          // Where "Verify & close" on the table row leads: what ran is
+          // ticked below, and closing — the one thing left — is right here.
+          <div className="flex items-center gap-3 px-4 py-3 rounded-[8px] border border-[var(--stroke)] bg-[#f8fafb]">
+            <Clock className="w-4 h-4 shrink-0 text-[#092E3F]/60" />
+            <p className={`flex-1 ${T.body}`}>
+              Everything recommended has run. The incident stays open until someone confirms the attack is over — then close it.
+            </p>
+            {onRequestClose && <Btn primary onClick={onRequestClose}>Close incident</Btn>}
           </div>
         )}
         {a.actions.length === 0 ? (
@@ -1183,6 +1225,11 @@ export default function IncidentTriageSidebarV2({
   pinId = 'incident-triage-b',
   logEntries,
   onOpenPlaybooks,
+  doneActions,
+  onActionDone,
+  onActionUndone,
+  awaitingVerification,
+  onIncidentClosed,
 }: {
   incident: RedesignIncident;
   onClose: () => void;
@@ -1198,6 +1245,14 @@ export default function IncidentTriageSidebarV2({
   logEntries?: LogEntry[];
   /** Opens the Playbooks table at an action — from a containment card. */
   onOpenPlaybooks?: (action: ActionId) => void;
+  /** The incidents table's record of what ran, and where to report runs. */
+  doneActions?: string[];
+  onActionDone?: (id: string) => void;
+  onActionUndone?: (id: string) => void;
+  /** Everything ran from the table and the incident was left open to check. */
+  awaitingVerification?: boolean;
+  /** Told when the incident is closed here, so the table row says Closed. */
+  onIncidentClosed?: () => void;
 }) {
   const workspace = useWorkspace();
   const itsm = TENANT_ITSM[incident.client];
@@ -1241,6 +1296,7 @@ export default function IncidentTriageSidebarV2({
       else {
         setClosed(value === 'Closed');
         if (value !== 'Closed') setStatus(value as typeof status);
+        else onIncidentClosed?.();
       }
       toast.success(`${name} changed to ${value}`, { description: savedNote });
     }, 900);
@@ -1501,6 +1557,11 @@ export default function IncidentTriageSidebarV2({
                   summary={incident.summary}
                   itsm={itsm}
                   client={incident.client}
+                  doneActions={doneActions}
+                  onActionDone={onActionDone}
+                  onActionUndone={onActionUndone}
+                  awaitingVerification={awaitingVerification && !closed}
+                  onRequestClose={() => { setCloseClass(null); setCloseNote(''); setConfirmClose(true); }}
                 />
                 </PlaybookLinksProvider>
               </>

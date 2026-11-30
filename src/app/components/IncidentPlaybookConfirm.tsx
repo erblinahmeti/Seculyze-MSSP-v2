@@ -22,7 +22,7 @@ const SEL =
   'cursor-pointer transition-colors hover:border-[#2A96A8] focus:outline-none focus:border-[#2A96A8]';
 
 /** Seculyze's playbook or one of the customer's, with install progress beside it. */
-function PlaybookMenu({ action, client }: { action: ActionId; client: string }) {
+export function PlaybookMenu({ action, client }: { action: ActionId; client: string }) {
   const { statusOf, mapTo, switchToOurs, isPending } = usePlaybookInstalls();
   const r = statusOf(client, action);
   const ours = ourPlaybookOf(action);
@@ -70,9 +70,9 @@ interface Links {
 const LinksCtx = createContext<Links>({ mssp: false });
 export const PlaybookLinksProvider = LinksCtx.Provider;
 
-const keyOf = (r: { kind: string; playbook?: string }) => `${r.kind}:${r.playbook ?? ''}`;
+export const keyOf = (r: { kind: string; playbook?: string }) => `${r.kind}:${r.playbook ?? ''}`;
 
-function TableLink({ action }: { action: ActionId }) {
+export function TableLink({ action }: { action: ActionId }) {
   const { mssp, openTable } = useContext(LinksCtx);
   if (!openTable) return null;
   return (
@@ -85,7 +85,7 @@ function TableLink({ action }: { action: ActionId }) {
 }
 
 /** Shown once the playbook differs from what it was when the menu opened. */
-function ApplyToOthers({ action, client, since }: { action: ActionId; client: string; since: string }) {
+export function ApplyToOthers({ action, client, since }: { action: ActionId; client: string; since: string }) {
   const { mssp } = useContext(LinksCtx);
   const { statusOf, switchToOurs, sameNameElsewhere, mapEach } = usePlaybookInstalls();
   const [applied, setApplied] = useState<number | null>(null);
