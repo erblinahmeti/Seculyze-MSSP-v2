@@ -147,10 +147,15 @@ function Ask({ text, button, onApply }: { text: string; button: string; onApply:
  * run, and a Change beside it — so it is plain from the card itself that the
  * playbook can be swapped, without having to press Run to find out.
  */
-export function PlaybookLine({ action, client, editable }: {
+export function PlaybookLine({ action, client, editable, onReviewed }: {
   action: ActionId; client: string;
   /** Only while the card is open — the confirm step has its own menu. */
   editable: boolean;
+  /**
+   * Told when Change is opened. Having seen the menu is the confirmation —
+   * the card then runs on Run without asking "is this the right one?" again.
+   */
+  onReviewed?: () => void;
 }) {
   const { statusOf } = usePlaybookInstalls();
   const r = statusOf(client, action);
@@ -188,7 +193,7 @@ export function PlaybookLine({ action, client, editable }: {
       {editable && (
         <>
           {' · '}
-          <button onClick={() => setEditingFrom(keyOf(r))} className="font-medium text-[#1e7d8f] hover:text-[#092E3F] hover:underline">
+          <button onClick={() => { setEditingFrom(keyOf(r)); onReviewed?.(); }} className="font-medium text-[#1e7d8f] hover:text-[#092E3F] hover:underline">
             {r.kind === 'none' ? 'Choose' : 'Change'}
           </button>
         </>

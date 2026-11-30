@@ -273,6 +273,13 @@ function ActionCard({
 }) {
   const [why, setWhy] = useState(false);
   const { statusOf } = usePlaybookInstalls();
+  // Set once the analyst opened Change on the playbook line: they have seen
+  // which playbook runs and could have picked another, so Run runs. Asking
+  // again was the same question twice. Not set up still asks — there is
+  // nothing to run until a playbook is chosen.
+  const [playbookReviewed, setPlaybookReviewed] = useState(false);
+  const skipConfirm = act.kind === 'contain' && act.action && playbookReviewed
+    && statusOf(client, act.action).kind !== 'none';
   const P = PRIMARY[act.kind];
   const settled = state === 'approved' || state === 'dismissed';
   return (
@@ -299,7 +306,7 @@ function ActionCard({
               </span>
             </p>
           )}
-          {act.kind === 'contain' && act.action && <PlaybookLine action={act.action} client={client} editable={state === 'open'} />}
+          {act.kind === 'contain' && act.action && <PlaybookLine action={act.action} client={client} editable={state === 'open'} onReviewed={() => setPlaybookReviewed(true)} />}
         </div>
         {settled ? (
           <div className="shrink-0 flex items-center gap-3 pt-0.5">
@@ -319,7 +326,7 @@ function ActionCard({
           </div>
         ) : (
           <div className="shrink-0 flex items-center gap-2">
-            <Btn primary onClick={needsConfirm ? onApprove : onConfirm}>
+            <Btn primary onClick={needsConfirm && !skipConfirm ? onApprove : onConfirm}>
               {P.label}
             </Btn>
             <Btn onClick={onDismiss}>Dismiss</Btn>
