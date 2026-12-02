@@ -48,6 +48,13 @@ export interface RunStep {
   detail: string;
 }
 
+/**
+ * The moment the mock log was "taken". Runs are spread over the 30 days
+ * before it, so anything that says "last 7 days" about them measures from
+ * here — measuring from today's date would find nothing.
+ */
+export const AUDIT_NOW = '2026-10-13T09:40:00Z';
+
 export interface FlowRun {
   id: string;
   flowName: string;
@@ -229,7 +236,7 @@ const TEMPLATES: Template[] = [
 function buildRuns(): FlowRun[] {
   const rand = rng(20251013);
   const pick = <T,>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
-  const now = new Date('2026-10-13T09:40:00Z').getTime();
+  const now = new Date(AUDIT_NOW).getTime();
   const runs: FlowRun[] = [];
 
   for (let i = 0; i < 64; i++) {

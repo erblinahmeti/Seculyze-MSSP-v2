@@ -69,7 +69,6 @@ export default function AutomationAudit() {
   const [search, setSearch] = useState('');
   const [tenant, setTenant] = useState<string>('all');
   const [outcome, setOutcome] = useState<RunOutcome | 'all'>('all');
-  const [onlyChanging, setOnlyChanging] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -77,7 +76,6 @@ export default function AutomationAudit() {
   const filtered = useMemo(() => RUNS.filter(r => {
     if (tenant !== 'all' && r.tenant !== tenant) return false;
     if (outcome !== 'all' && r.outcome !== outcome) return false;
-    if (onlyChanging && changedCustomerSystems(r).length === 0) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return r.id.toLowerCase().includes(q)
@@ -88,7 +86,7 @@ export default function AutomationAudit() {
       // this user", typed straight from a customer's email
       || r.entities.some(e => e.value.toLowerCase().includes(q))
       || r.steps.some(s => s.target?.value.toLowerCase().includes(q) || stepName(s).toLowerCase().includes(q));
-  }), [search, tenant, outcome, onlyChanging]);
+  }), [search, tenant, outcome]);
 
   const shown = filtered.slice((page - 1) * pageSize, page * pageSize);
 
@@ -186,18 +184,6 @@ export default function AutomationAudit() {
             ))}
           </div>
 
-          {/* The filter a customer question starts with. */}
-          <button
-            onClick={() => reset(() => setOnlyChanging(v => !v))}
-            className={`flex items-center gap-1.5 h-[38px] px-3 rounded-[8px] border text-xs font-medium transition-colors ${
-              onlyChanging
-                ? 'bg-[#f7efdf] border-[#f0dfbe] text-[#c07d1e]'
-                : 'bg-white border-[var(--stroke)] text-[#6b828c] hover:border-[#2A96A8] hover:text-[#092E3F]'
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Touched customer systems
-          </button>
         </div>
 
         {/* Runs */}
