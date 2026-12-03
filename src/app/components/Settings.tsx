@@ -4,7 +4,10 @@ import {
   Settings as SettingsIcon,
   AlertTriangle, ChevronDown, ChevronRight, ChevronUp, Info, RefreshCw,
 } from 'lucide-react';
-import LlmConsentSection, { INITIAL_CONSENT, type ConsentLog, type Role } from './LlmConsent';
+import LlmAlertAnalysisSection, {
+  DesignVersionSwitcher, INITIAL_V1, INITIAL_V2,
+  type Version, type CustomerType, type TenantLog, type GlobalState,
+} from './LlmAlertAnalysis';
 import Pagination from './Pagination';
 import { TABLE_SHELL, GRID_SCROLL, GRID_HEAD, GRID_ROW, GRID_BODY } from './tableStyles';
 import { useWorkspace } from './WorkspaceContext';
@@ -102,9 +105,12 @@ const PRICE_SOURCE_META: Record<PriceSource, { label: string; cls: string }> = {
 };
 
 export default function Settings() {
-  // Prototype state: the consent record and the role being previewed.
-  const [consent, setConsent] = useState<ConsentLog>(INITIAL_CONSENT);
-  const [role, setRole] = useState<Role>('admin');
+  // Prototype state: which LLM Alert Analysis design is shown, and each
+  // design's own record — switching never carries one's changes into the other.
+  const [version, setVersion] = useState<Version>('v1');
+  const [customerType, setCustomerType] = useState<CustomerType>('standalone');
+  const [v1, setV1] = useState<TenantLog>(INITIAL_V1);
+  const [v2, setV2] = useState<GlobalState>(INITIAL_V2);
 
   return (
     <div className="flex-1 bg-gradient-to-br from-gray-50 to-gray-100 overflow-auto">
@@ -119,13 +125,28 @@ export default function Settings() {
             <h1 className="text-[#092E3F] text-xl font-semibold">Settings</h1>
             <p className="text-sm text-[#092E3F]/60">Configure your preferences</p>
           </div>
+          <div className="ml-auto">
+            <DesignVersionSwitcher
+              version={version}
+              setVersion={setVersion}
+              customerType={customerType}
+              setCustomerType={setCustomerType}
+            />
+          </div>
         </div>
 
-        {/* Sections stack in one page — LLM consent first, because it gates
-            features, then Pricing. */}
+        {/* Sections stack in one page — LLM Alert Analysis first, because it
+            gates the AI SOC, then Pricing. */}
         <div className="space-y-6">
           <div className="bg-white border border-[var(--stroke)] rounded-[8px] p-6">
-            <LlmConsentSection log={consent} setLog={setConsent} role={role} setRole={setRole} />
+            <LlmAlertAnalysisSection
+              version={version}
+              customerType={customerType}
+              v1={v1}
+              setV1={setV1}
+              v2={v2}
+              setV2={setV2}
+            />
           </div>
           <div className="bg-white border border-[var(--stroke)] rounded-[8px] p-6">
             <PricingSection />

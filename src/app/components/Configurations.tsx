@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  SlidersHorizontal, Search, ChevronRight, ChevronDown, X, Building, Building2, LayoutGrid, Table2,
+  SlidersHorizontal, Search, ChevronRight, X, Building, Building2, LayoutGrid, Table2,
   Check, AlertTriangle, BookOpen, ExternalLink, CheckCircle2, AlertCircle,
   Shuffle, Database, Boxes, Coins, History, ScrollText,
 } from 'lucide-react';
 import { changesFor, type ConfigChange } from './configHistory';
 import { formatDateTime } from './dates';
+import { ChangeHistory, type ChangeEntry } from './ChangeHistory';
 import {
   ITEMS, CLIENTS, KINDS, SCORE_MAX, SCORE_BAR, scoreFor, scoreTone, sentinelUrl,
   evidenceFor, evidenceAcross, findingGroups, NAME_LIMIT,
@@ -559,7 +560,7 @@ function Detail({ item, client, single, onClose }: {
             <p className="text-sm text-[#092E3F] leading-relaxed">{item.cost}</p>
           </div>
 
-          <DecisionHistory key={item.key} events={changesFor(single ? [client] : CLIENTS, item.key)} showTenant={!single} />
+          <ChangeHistory key={item.key} entries={toEntries(changesFor(single ? [client] : CLIENTS, item.key), !single)} />
 
           {/* Evidence is one workspace's, so it only appears when one is in
               view. Across the book the per-client list below carries each
@@ -709,42 +710,9 @@ function Detail({ item, client, single, onClose }: {
 // for every setting at once from the page header. Settings change in each
 // tenant's Sentinel workspace, so the entries come from its activity log.
 
-const changeLine = (c: ConfigChange, showTenant: boolean) =>
-  `Turned ${c.on ? 'on' : 'off'}${showTenant ? ` for ${c.tenant}` : ''} by ${c.by} on ${formatDateTime(c.at)}`;
-
-/** One setting's changes, folded under a count — as on the LLM settings. */
-function DecisionHistory({ events, showTenant }: { events: ConfigChange[]; showTenant: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [all, setAll] = useState(false);
-  if (events.length === 0) {
-    return <p className="text-xs text-[#6b828c]">Decision history — no changes recorded.</p>;
-  }
-  const shown = all ? events : events.slice(0, 8);
-  return (
-    <div>
-      <button
-        onClick={() => setOpen(v => !v)}
-        aria-expanded={open}
-        className="inline-flex items-center gap-1 text-xs text-[#6b828c] hover:text-[#092E3F]"
-      >
-        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-        Decision history ({events.length})
-      </button>
-      {open && (
-        <>
-          <ul className="mt-2 ml-[18px] list-disc space-y-0.5 text-xs text-[#092E3F]/70 marker:text-[#092E3F]/50">
-            {shown.map((c, i) => <li key={i}>{changeLine(c, showTenant)}</li>)}
-          </ul>
-          {events.length > shown.length && (
-            <button onClick={() => setAll(true)} className="mt-1.5 ml-[18px] text-xs font-medium text-[#2A96A8] hover:text-[#1e7d8f]">
-              Show all {events.length}
-            </button>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
+/** One setting's changes, through the shared ChangeHistory — hidden when there are none. */
+const toEntries = (events: ConfigChange[], showTenant: boolean): ChangeEntry[] =>
+  events.map(c => ({ change: `Turned ${c.on ? 'on' : 'off'}${showTenant ? ` for ${c.tenant}` : ''}`, by: c.by, at: c.at }));
 
 function ChangeHistoryPanel({ tenants, single, onClose, onOpenSetting }: {
   tenants: string[];
