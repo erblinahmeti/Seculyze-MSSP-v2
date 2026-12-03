@@ -57,6 +57,7 @@ import IncidentLogs, { type LogEntry } from './IncidentLogs';
 import { entityChipLabel, entityIcon, entityLabel, entityRank } from './entityTypes';
 import imgSentinelPng from 'figma:asset/a3774409e98c46ca03515e5bba6f515d1b11173c.png';
 import { PlaybookLine, PlaybookConfirm, PlaybookLinksProvider, containDone } from './IncidentPlaybookConfirm';
+import { useV2 } from './features';
 import { usePlaybookInstalls } from './playbookInstalls';
 import type { ActionId } from './flowRegister';
 import type { Analysis, DecisionAction, Finding, IncidentAlert, Lean, RedesignIncident, Verdict } from './triageRedesignData';
@@ -272,17 +273,25 @@ function ActionCard({
   onUndo: () => void;
 }) {
   const [why, setWhy] = useState(false);
-  const { statusOf, isConfirmed } = usePlaybookInstalls();
+  const { statusOf, isConfirmed, problemFor } = usePlaybookInstalls();
+  const v2 = useV2().playbookOnIncident;
   // Set once the analyst opened Change on the playbook line: they have seen
   // which playbook runs and could have picked another, so Run runs. Asking
   // again was the same question twice. Not set up still asks — there is
   // nothing to run until a playbook is chosen.
   const [playbookReviewed, setPlaybookReviewed] = useState(false);
-  // Confirmed already — on the Playbooks page, the table's first-run pop-up
+  // Confirmed already — on the Playbook Mapping page, the table's first-run pop-up
   // or an earlier run — counts the same as having opened Change.
-  const skipConfirm = act.kind === 'contain' && act.action
-    && (playbookReviewed || isConfirmed(client, act.action))
-    && statusOf(client, act.action).kind !== 'none';
+  const notSetUp = act.kind === 'contain' && !!act.action && statusOf(client, act.action).kind === 'none';
+  // Set up, but the playbook can't run (playbookInstalls.ts). Run is held in
+  // both versions — it would say "done" and change nothing. The playbook line
+  // says why, with the fix right there.
+  const cantRun = act.kind === 'contain' && !!act.action && !!problemFor(client, act.action);
+  // v1 has no confirm step for a containment: the card names the playbook,
+  // Change goes to Playbook Mapping, and Run runs. Not set up can't run at all.
+  // The confirm step is v2 (features.ts).
+  const skipConfirm = act.kind === 'contain' && act.action && !notSetUp
+    && (!v2 || playbookReviewed || isConfirmed(client, act.action));
   const P = PRIMARY[act.kind];
   const settled = state === 'approved' || state === 'dismissed';
   return (
@@ -329,7 +338,7 @@ function ActionCard({
           </div>
         ) : (
           <div className="shrink-0 flex items-center gap-2">
-            <Btn primary onClick={needsConfirm && !skipConfirm ? onApprove : onConfirm}>
+            <Btn primary disabled={(notSetUp && !v2) || cantRun} onClick={needsConfirm && !skipConfirm ? onApprove : onConfirm}>
               {P.label}
             </Btn>
             <Btn onClick={onDismiss}>Dismiss</Btn>
@@ -1243,7 +1252,7 @@ export default function IncidentTriageSidebarV2({
   pinId?: string;
   /** Logs written by the page, instead of the test page's fixtures. */
   logEntries?: LogEntry[];
-  /** Opens the Playbooks table at an action — from a containment card. */
+  /** Opens the Playbook Mapping page at an action — from a containment card. */
   onOpenPlaybooks?: (action: ActionId) => void;
   /** The incidents table's record of what ran, and where to report runs. */
   doneActions?: string[];

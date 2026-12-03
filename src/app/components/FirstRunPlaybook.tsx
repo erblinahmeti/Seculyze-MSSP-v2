@@ -4,6 +4,8 @@ import { ACTION_BY_ID, type ActionId } from './flowRegister';
 import { usePlaybookInstalls, ourPlaybookOf } from './playbookInstalls';
 import { ApplyToOthers, PlaybookLinksProvider, PlaybookMenu, keyOf } from './IncidentPlaybookConfirm';
 import { useWorkspace } from './WorkspaceContext';
+import V2Tag from './V2Tag';
+import { PlaybookProblem } from './PlaybookProblem';
 
 // ─── First run: which playbook should this run? ──────────────────────────────
 //
@@ -13,7 +15,7 @@ import { useWorkspace } from './WorkspaceContext';
 // customer's own environment. So it stops once, shows the playbook, and lets
 // the analyst change it, confirm it, or go and sort the whole table out.
 //
-// Once confirmed — here, on the Playbooks page, or by running it from the
+// Once confirmed — here, on the Playbook Mapping page, or by running it from the
 // incident panel — it is never asked again for that customer and action.
 
 export interface FirstRunItem {
@@ -36,12 +38,14 @@ export default function FirstRunPlaybook({ client, items, confirmLabel, onConfir
   onOpenTable?: (action: ActionId) => void;
 }) {
   const workspace = useWorkspace();
-  const { statusOf, confirm, isPending } = usePlaybookInstalls();
+  const { statusOf, confirm, isPending, problemFor } = usePlaybookInstalls();
   // Each item's playbook when the pop-up opened, so "apply to the others"
   // only appears for one that was actually changed here.
   const [since] = useState(() => Object.fromEntries(items.map(i => [i.action, keyOf(statusOf(client, i.action))])));
 
-  const blocked = items.some(i => statusOf(client, i.action).kind === 'none' || isPending(client, ourPlaybookOf(i.action)));
+  // Not set up, still installing, or set up but its playbook can't run.
+  const blocked = items.some(i => statusOf(client, i.action).kind === 'none'
+    || isPending(client, ourPlaybookOf(i.action)) || !!problemFor(client, i.action));
   const one = items.length === 1 ? items[0] : null;
 
   const go = () => {
@@ -57,7 +61,7 @@ export default function FirstRunPlaybook({ client, items, confirmLabel, onConfir
 
           <div className="shrink-0 flex items-start justify-between gap-4 px-6 pt-5 pb-4 border-b border-[var(--stroke)]">
             <div className="min-w-0">
-              <h2 className="text-lg text-[#092E3F]">Which playbook should run?</h2>
+              <h2 className="text-lg text-[#092E3F] flex items-center gap-2">Which playbook should run? <V2Tag feature="playbookOnIncident" /></h2>
               <p className="text-sm text-[#6b828c] mt-0.5">
                 {one ? `${one.label} for ${client}` : `${items.length} actions for ${client}`} · first time
               </p>
@@ -94,6 +98,7 @@ export default function FirstRunPlaybook({ client, items, confirmLabel, onConfir
                     </span>
                   </div>
                   <PlaybookMenu action={i.action} client={client} />
+                  {r.kind !== 'none' && <PlaybookProblem tenant={client} action={i.action} playbook={r.playbook} />}
                   <ApplyToOthers action={i.action} client={client} since={since[i.action]} />
                 </div>
               );
@@ -108,7 +113,7 @@ export default function FirstRunPlaybook({ client, items, confirmLabel, onConfir
             {onOpenTable && (
               <button onClick={() => onOpenTable(items[0].action)}
                 className="inline-flex items-center gap-1 text-sm text-[#1e7d8f] hover:text-[#092E3F] mr-auto">
-                Open the Playbooks page <ArrowRight className="w-3.5 h-3.5" />
+                Open Playbook Mapping <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
             <span className={onOpenTable ? '' : 'mr-auto'} />

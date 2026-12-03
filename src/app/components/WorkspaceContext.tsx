@@ -83,3 +83,19 @@ export function useWorkspace(): Workspace {
   if (!ctx) throw new Error('useWorkspace must be used inside <WorkspaceProvider>');
   return ctx;
 }
+
+/**
+ * The rows a page should show: all of them across the book, or only the
+ * chosen tenant's in a workspace. Filter the data, not just the columns —
+ * hiding a Client column over every tenant's rows is worse than showing it,
+ * because nothing then says whose a row is.
+ */
+export function useScoped<T>(rows: T[], tenantOf: (row: T) => string): T[] {
+  const { single, tenant } = useWorkspace();
+  return useMemo(
+    () => (single && tenant ? rows.filter(r => tenantOf(r) === tenant) : rows),
+    // tenantOf is a property read, not state — the rows and the scope decide.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, single, tenant],
+  );
+}

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useWorkspace } from './WorkspaceContext';
 import { PinnableDrawer } from './SidePanel';
 import { X, Search, Users, ArrowRight, Shield, Code, MessageSquare, History, Info, Activity, FileText, AlertTriangle, CheckCircle, Eye, Edit3, Save, ChevronDown, ChevronUp, TrendingUp, DollarSign } from 'lucide-react';
 import { toast } from 'sonner@2.0.3';
@@ -103,6 +104,11 @@ export default function AlertRuleSidebar({
   onDistribute,
   onAction
 }: AlertRuleSidebarProps) {
+  // Single-tenant view is its own product with one workspace, so the panel
+  // drops every client list, count and cross-customer action. (`mode` is a
+  // different thing: one rule vs. a distribution batch.)
+  const { single: oneWorkspace } = useWorkspace();
+
   // In distribution mode, filter out the source tenant
   const availableClients = mode === 'distribution' && sourceTenantId
     ? mockClients.filter(c => c.id !== sourceTenantId)
@@ -224,7 +230,9 @@ SecurityEvent
       id: '2',
       user: 'Mike Johnson',
       timestamp: '2024-05-27 09:15',
-      text: 'This rule has been very effective in catching brute force attempts. Consider enabling for all Level 1 clients.'
+      text: oneWorkspace
+        ? 'This rule has been very effective in catching brute force attempts. Worth keeping enabled.'
+        : 'This rule has been very effective in catching brute force attempts. Consider enabling for all Level 1 clients.'
     }
   ]);
 
@@ -239,7 +247,9 @@ SecurityEvent
       id: '2',
       user: 'David Martinez',
       timestamp: '2024-05-26 11:20',
-      changes: 'Changed state from Disabled to Enabled for Nike, Adidas, Apple'
+      changes: oneWorkspace
+        ? 'Changed state from Disabled to Enabled'
+        : 'Changed state from Disabled to Enabled for Nike, Adidas, Apple'
     },
     {
       id: '3',
@@ -376,6 +386,7 @@ SecurityEvent
         </div>
 
         {/* Status Bar */}
+        {!(oneWorkspace && mode === 'single') && (
         <div className="bg-[#e5f2f4] border-b border-[#e5f2f4] px-6 py-3">
           <p className="text-sm text-[#092E3F]">
             <span className="font-bold">{enabledCount}</span>
@@ -384,6 +395,7 @@ SecurityEvent
             <span className="text-[#092E3F]/60">{mode === 'distribution' ? ` target tenants selected (excluding ${sourceTenant?.name})` : ' clients enabled'}</span>
           </p>
         </div>
+        )}
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6 scrollbar-thin scrollbar-thumb-[#e5f2f4] scrollbar-track-transparent">
@@ -663,6 +675,7 @@ SecurityEvent
                     </div>
 
                     {/* Align Across All Customers Button */}
+                    {!oneWorkspace && (
                     <button
                       onClick={handleAlignAcrossCustomers}
                       className="w-full px-4 py-2.5 bg-[#092e3f] hover:bg-[#092e3f]/90 text-white rounded-[8px] text-sm font-medium transition-colors flex items-center justify-center gap-2"
@@ -670,9 +683,10 @@ SecurityEvent
                       <Users className="w-4 h-4" />
                       Align Across All Customers
                     </button>
+                    )}
 
                     {/* Version Misalignment Section */}
-                    {hasVersionMisalignment && (
+                    {hasVersionMisalignment && !oneWorkspace && (
                       <div className="bg-orange-50 border border-orange-200 rounded-[8px] p-4 space-y-3">
                         <div className="flex items-center gap-2">
                           <AlertTriangle className="w-5 h-5 text-orange-600" />
@@ -778,6 +792,7 @@ SecurityEvent
                   </div>
 
                   {/* Clients Applied */}
+                  {!oneWorkspace && (
                   <div className="bg-[#f6f6f6] rounded-[8px] p-3">
                     <div className="text-xs text-[#092E3F]/60 mb-1">Clients Applied</div>
                     <div className="flex items-center gap-2">
@@ -785,6 +800,7 @@ SecurityEvent
                       <span className="text-sm font-medium text-[#092E3F]">{rule.clientsApplied}</span>
                     </div>
                   </div>
+                  )}
                     </div>
                   </div>
                 )}
@@ -1021,6 +1037,7 @@ SecurityEvent
               </div>
 
               {/* Clients Section */}
+              {!oneWorkspace && (
               <div>
                 <button
                   onClick={() => toggleSection('clients')}
@@ -1166,6 +1183,7 @@ SecurityEvent
                   </div>
                 )}
               </div>
+              )}
             </div>
           )}
 
@@ -1308,7 +1326,7 @@ SecurityEvent
               {mode === 'single' ? 'Close' : 'Cancel'}
             </button>
             <div className="flex items-center gap-2">
-              {(mode === 'distribution' || (mode === 'single' && expandedSections.clients)) && (
+              {(mode === 'distribution' || (mode === 'single' && expandedSections.clients && !oneWorkspace)) && (
                 <button
                   onClick={() => {
                     if (mode === 'distribution') {

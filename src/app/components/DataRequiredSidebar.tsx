@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react';
 import { PinnableDrawer } from './SidePanel';
+import { useWorkspace } from './WorkspaceContext';
 import {
   X, AlertCircle, Upload, ClipboardList, CheckCircle,
   ChevronDown, ChevronUp, Loader2, Info, Table2,
@@ -272,12 +273,15 @@ function DefaultValuesCard({
   onChange,
   tenantCount,
   overriddenCount,
+  single = false,
 }: {
   params: QueryParam[];
   values: Record<string, string[]>;
   onChange: (paramId: string, newValues: string[]) => void;
   tenantCount: number;
   overriddenCount: number;
+  /** One workspace: these are simply the rule's values, not defaults to override. */
+  single?: boolean;
 }) {
   const [expanded, setExpanded] = useState(true);
 
@@ -317,8 +321,10 @@ function DefaultValuesCard({
         <Globe className={`w-4 h-4 shrink-0 ${requiredFilled ? 'text-[#2A96A8]' : 'text-[#6b828c]'}`} />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-sm font-medium text-[#092E3F]">Default Values</span>
-            {requiredFilled ? (
+            <span className="text-sm font-medium text-[#092E3F]">{single ? 'Values' : 'Default Values'}</span>
+            {single ? (
+              !requiredFilled && <span className="text-[10px] text-amber-600 font-medium">Needs configuration</span>
+            ) : requiredFilled ? (
               <span className="text-[10px] text-[#2A96A8] font-medium">
                 Applied to {linkedCount} tenant{linkedCount !== 1 ? 's' : ''}
                 {overriddenCount > 0 && ` · ${overriddenCount} custom`}
@@ -327,7 +333,7 @@ function DefaultValuesCard({
               <span className="text-[10px] text-amber-600 font-medium">Set to prefill all tenants</span>
             )}
           </div>
-          <p className="text-[10px] text-[#6b828c] mt-0.5">Individual tenants can override below</p>
+          {!single && <p className="text-[10px] text-[#6b828c] mt-0.5">Individual tenants can override below</p>}
         </div>
         {expanded
           ? <ChevronUp className="w-4 h-4 text-[#6b828c] shrink-0" />
@@ -562,7 +568,11 @@ function TenantParamCard({
 export default function DataRequiredSidebar({ rule, onClose, onBack, onEnabled }: DataRequiredSidebarProps) {
   const reqs = rule.requiredData ?? [];
   const qParams = rule.queryParams ?? [];
-  const tenants = rule.targetClients ?? [];
+  // Single-tenant view is its own product: one workspace, so the values typed
+  // here are the rule's values. It keeps one internal entry so readiness and
+  // deploy work unchanged, and never shows it as a tenant.
+  const { single } = useWorkspace();
+  const tenants = single ? ['Your workspace'] : (rule.targetClients ?? []);
   const hasQueryParams = qParams.length > 0;
 
   // Watchlist state
@@ -656,7 +666,7 @@ export default function DataRequiredSidebar({ rule, onClose, onBack, onEnabled }
       toast.success(`Watchlist ${r.sentinelWatchlist} created (${rows} entries)`);
     });
     if (hasQueryParams) {
-      toast.success(`Query parameters configured for ${tenants.length} tenant${tenants.length !== 1 ? 's' : ''}`);
+      toast.success(single ? 'Query parameters configured' : `Query parameters configured for ${tenants.length} tenant${tenants.length !== 1 ? 's' : ''}`);
     }
 
     await new Promise(res => setTimeout(res, 600));
@@ -711,10 +721,10 @@ export default function DataRequiredSidebar({ rule, onClose, onBack, onEnabled }
               <div className="flex items-start gap-3">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-sm text-[#092E3F] font-medium mb-1">Customer-specific data required</p>
+                  <p className="text-sm text-[#092E3F] font-medium mb-1">{single ? 'Your data required' : 'Customer-specific data required'}</p>
                   <p className="text-xs text-[#092E3F]/70">
                     {hasQueryParams
-                      ? 'Set default values below — they prefill all tenants. Open any tenant to customise individual values.'
+                      ? (single ? 'Fill in the values below — they are written into the rule\'s query.' : 'Set default values below — they prefill all tenants. Open any tenant to customise individual values.')
                       : 'This rule references Sentinel watchlists that must be populated with your organisation\'s data before deployment.'
                     }
                   </p>
@@ -761,9 +771,11 @@ export default function DataRequiredSidebar({ rule, onClose, onBack, onEnabled }
                     <Users className="w-3.5 h-3.5 text-[#2A96A8]" />
                     Query Parameters
                   </p>
+                  {!single && (
                   <span className="text-[10px] text-[#6b828c]">
                     {tenantsReady}/{tenants.length} tenants ready
                   </span>
+                  )}
                 </div>
 
                 {/* Default values card */}
@@ -773,9 +785,11 @@ export default function DataRequiredSidebar({ rule, onClose, onBack, onEnabled }
                   onChange={patchDefault}
                   tenantCount={tenants.length}
                   overriddenCount={overriddenTenants.size}
+                  single={single}
                 />
 
                 {/* Per-tenant cards */}
+                {!single && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <p className="text-[10px] text-[#6b828c] font-medium uppercase tracking-wide">
@@ -799,6 +813,7 @@ export default function DataRequiredSidebar({ rule, onClose, onBack, onEnabled }
                     />
                   ))}
                 </div>
+                )}
               </div>
             )}
 
@@ -829,10 +844,12 @@ export default function DataRequiredSidebar({ rule, onClose, onBack, onEnabled }
                   }`}>{reqs.length + 1}</div>
                   <div>
                     <p className="text-xs text-[#092E3F]">
-                      Query parameters are configured per tenant — or fall back to the default values
+                      {single ? 'Your query parameters are saved with the rule' : 'Query parameters are configured per tenant — or fall back to the default values'}
                     </p>
                     <p className="text-[10px] text-[#6b828c] mt-0.5">
-                      {allTenantsReady
+                      {single
+                        ? (allTenantsReady ? 'Values set' : 'Awaiting values')
+                        : allTenantsReady
                         ? `All ${tenants.length} tenants configured · ${overriddenTenants.size} custom, ${tenants.length - overriddenTenants.size} using defaults`
                         : `${tenantsReady}/${tenants.length} tenants ready`}
                     </p>
@@ -844,7 +861,7 @@ export default function DataRequiredSidebar({ rule, onClose, onBack, onEnabled }
                   {reqs.length + (hasQueryParams ? 1 : 0) + 1}
                 </div>
                 <div className="flex-1">
-                  <p className="text-xs text-[#092E3F]">What this means for each tenant</p>
+                  <p className="text-xs text-[#092E3F]">{single ? 'What this means for the rule' : 'What this means for each tenant'}</p>
                   <div className="mt-2 space-y-1.5">
                     <div className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#b7c4c9] shrink-0 mt-1.5" />

@@ -3,12 +3,17 @@ import { PinnableDrawer } from './SidePanel';
 import { toast } from 'sonner@2.0.3';
 import {
   Database, Search, Filter, Funnel, Terminal, Play, ArrowLeft, Check, X,
-  ChevronDown, ChevronRight, Sparkles, AlertTriangle, LayoutGrid, Table2,
+  ChevronDown, ChevronRight, Sparkles, AlertTriangle, LayoutGrid, Table2, ArrowUpDown,
   Calendar, MonitorCheck, Shield, Cloud, KeyRound, Activity, Pause, Mail, FileText,
 } from 'lucide-react';
 import { TABLE_SHELL, GRID_HEAD, GRID_ROW, GRID_ROW_BASE, GRID_BODY, GRID_SCROLL } from './tableStyles';
 import { rateUnitFor, formatRateValue, exactRate } from './rates';
 import Pagination from './Pagination';
+import { useScoped, useWorkspace } from './WorkspaceContext';
+import { TENANTS } from './tenants';
+import Switch from './Switch';
+import { ListTitle, MenuButton, SearchBox, ViewToggle } from './Toolbar';
+import { HOME_TENANT, unit, tenantScale, roundNice, retext, inScope, tenantsIn, tenantsLabel, TenantSelect, TenantLink } from './costTenants';
 
 // ─── Data model ───────────────────────────────────────────────────────────────
 // Prototype only: all figures are mocked. Mirrors what Seculyze's real Data
@@ -44,6 +49,7 @@ interface TransformationFilter {
 
 interface LogSource {
   id: string;
+  tenant: string;     // the workspace a filter on this table is created in
   name: string;
   icon: SourceIcon;
   spendN: number;     // $ over 30 days
@@ -54,6 +60,15 @@ interface LogSource {
   filters: TransformationFilter[];
 }
 
+type SortKey = 'spend' | 'savings' | 'volume' | 'name';
+const savingsOf = (s: LogSource) => s.opps.reduce((n, o) => n + o.save, 0);
+const SORTS: Record<SortKey, { label: string; by: (a: LogSource, b: LogSource) => number }> = {
+  spend:   { label: 'Highest spend',   by: (a, b) => b.spendN - a.spendN },
+  savings: { label: 'Biggest savings', by: (a, b) => savingsOf(b) - savingsOf(a) },
+  volume:  { label: 'Highest volume',  by: (a, b) => b.volumeN - a.volumeN },
+  name:    { label: 'Name',            by: (a, b) => a.name.localeCompare(b.name) || a.tenant.localeCompare(b.tenant) },
+};
+
 const PRICE = 2.76;
 
 // A rate is a number and a denominator, and "per GB" stops working once a log
@@ -62,7 +77,7 @@ const PRICE = 2.76;
 // stays short and never rounds away to nothing. See rates.ts.
 const PRICE_UNIT = rateUnitFor(PRICE);
 
-const SOURCES: LogSource[] = [
+const HOME_SOURCES: Omit<LogSource, 'tenant'>[] = [
   {
     id: 'sec', name: 'SecurityEvent', icon: 'monitor-check',
     spendN: 18640, eventsN: 84.2, volumeN: 6.75, spark: [52, 58, 55, 61, 64, 60, 68, 72, 69, 74, 71, 78, 82, 79],
@@ -256,6 +271,43 @@ const SOURCES: LogSource[] = [
   },
 ];
 
+// A DCR transformation is created in one workspace, so every table belongs to
+// a tenant. The home tenant keeps the hand-written figures; the rest are the
+// same eight tables resized to their estate. Some of each tenant's
+// recommendations have already been applied or never applied, so the book is
+// not sixty copies of one to-do list. The sample domain is rewritten for the
+// tenant it now belongs to; "your workspace" is resolved at render (inScope).
+const millions = (v: string, k: number) =>
+  v.endsWith('M') ? `${(parseFloat(v) * k).toFixed(1)}M` : v;
+
+function forTenant(src: Omit<LogSource, 'tenant'>, tenant: string): LogSource {
+  const home = tenant === HOME_TENANT;
+  const k = home ? 1 : tenantScale(tenant) * (0.85 + unit(`dc-size:${tenant}:${src.id}`) * 0.3);
+  const keep = (key: string) => home || unit(`${key}:${tenant}`) > 0.35;
+  return {
+    ...src,
+    id: `${tenant}:${src.id}`,
+    tenant,
+    spendN: home ? src.spendN : roundNice(src.spendN * k),
+    eventsN: src.eventsN * k,
+    volumeN: src.volumeN * k,
+    opps: src.opps.filter(o => keep(`dc-opp:${o.id}`)).map(o => ({
+      ...o,
+      save: home ? o.save : roundNice(o.save * k),
+      events: home ? o.events : millions(o.events, k),
+      rationale: retext(o.rationale, tenant),
+      samples: o.samples.map(sm => ({ ...sm, line: retext(sm.line, tenant) })),
+    })),
+    filters: src.filters.filter(f => keep(`dc-filter:${f.id}`)).map(f => ({
+      ...f,
+      save: home ? f.save : roundNice(f.save * k),
+      dropped: home ? f.dropped : millions(f.dropped, k),
+    })),
+  };
+}
+
+const SOURCES: LogSource[] = TENANTS.flatMap(t => HOME_SOURCES.map(src => forTenant(src, t)));
+
 // Row-level cost breakdown the query view returns. Static, like the rest of the
 // prototype — running the query does not actually change it.
 const QROWS = [
@@ -293,9 +345,18 @@ function sparkPaths(vals: number[], w: number, h: number) {
 }
 
 export default function DataCollection() {
+  // In a single workspace this is today's page, scoped to its tables, with no
+  // notion that other tenants exist.
+  // Across the book every card and row names its tenant, and anything that
+  // creates or changes a transformation names the one workspace it lands in.
+  const ws = useWorkspace();
   const [sources, setSources] = useState<LogSource[]>(SOURCES);
+  const scoped = useScoped(sources, s => s.tenant);
+  const [tenantFilter, setTenantFilter] = useState('all');
   const [q, setQ] = useState('');
   const [view, setView] = useState<'cards' | 'table'>('cards');
+  const [sort, setSort] = useState<SortKey>('spend');
+  const [period, setPeriod] = useState('Last 30 days');
   const [detailId, setDetailId] = useState<string | null>(null);
   const [tab, setTab] = useState<'opps' | 'filters'>('opps');
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
@@ -313,9 +374,18 @@ export default function DataCollection() {
   );
 
   const needle = q.trim().toLowerCase();
+  // Across the book the list is every tenant's tables, highest spend first —
+  // what the Sort control already promises — so the biggest bills lead
+  // whichever tenant they belong to.
   const list = useMemo(
-    () => sources.filter(s => !needle || s.name.toLowerCase().includes(needle)),
-    [sources, needle]
+    () => {
+      const hits = scoped.filter(s =>
+        (!needle || s.name.toLowerCase().includes(needle) || s.tenant.toLowerCase().includes(needle)) &&
+        (ws.single || tenantFilter === 'all' || s.tenant === tenantFilter)
+      );
+      return [...hits].sort(SORTS[sort].by);
+    },
+    [scoped, needle, tenantFilter, ws.single, sort]
   );
 
   // Both views page off the same slice, so switching Cards/Table keeps you on
@@ -335,19 +405,32 @@ export default function DataCollection() {
     />
   );
   // A filter that shortens the list can strand you past the last page.
-  useEffect(() => { setPage(1); }, [needle]);
+  useEffect(() => { setPage(1); }, [needle, tenantFilter, ws.tenant, ws.single]);
 
   const totals = useMemo(() => {
-    const spend = sources.reduce((a, s) => a + s.spendN, 0);
-    const volume = sources.reduce((a, s) => a + s.volumeN, 0);
-    const events = sources.reduce((a, s) => a + s.eventsN, 0);
-    const filterTotal = sources.reduce((a, s) => a + s.filters.length, 0);
-    const filterActive = sources.reduce((a, s) => a + s.filters.filter(f => f.active).length, 0);
-    const saved = sources.reduce((a, s) => a + s.filters.filter(f => f.active).reduce((b, f) => b + f.save, 0), 0);
-    const opps = sources.flatMap(s => s.opps);
+    const spend = scoped.reduce((a, s) => a + s.spendN, 0);
+    const volume = scoped.reduce((a, s) => a + s.volumeN, 0);
+    const events = scoped.reduce((a, s) => a + s.eventsN, 0);
+    const filterTotal = scoped.reduce((a, s) => a + s.filters.length, 0);
+    const filterActive = scoped.reduce((a, s) => a + s.filters.filter(f => f.active).length, 0);
+    const saved = scoped.reduce((a, s) => a + s.filters.filter(f => f.active).reduce((b, f) => b + f.save, 0), 0);
+    const opps = scoped.flatMap(s => s.opps);
     const opp = opps.reduce((a, o) => a + o.save, 0);
-    return { spend, volume, events, filterTotal, filterActive, saved, opp, oppCount: opps.length };
-  }, [sources]);
+    const tenants = new Set(scoped.map(s => s.tenant)).size;
+    const oppTenants = new Set(scoped.filter(s => s.opps.length > 0).map(s => s.tenant)).size;
+    const pausedTenants = new Set(scoped.filter(s => s.filters.some(f => !f.active)).map(s => s.tenant)).size;
+    return { spend, volume, events, filterTotal, filterActive, saved, opp, oppCount: opps.length, tenants, oppTenants, pausedTenants };
+  }, [scoped]);
+
+  // The name a table is acted on under. In one workspace the table is enough;
+  // across the book SecurityEvent exists in every tenant, and a filter applied
+  // to "SecurityEvent" has not said whose events it drops.
+  const nameOf = (s: LogSource) => (ws.single ? s.name : `${s.tenant} · ${s.name}`);
+  const workspaceOf = (s: LogSource) => (ws.single ? 'your workspace' : `${s.tenant}'s workspace`);
+  const nameById = (sid: string) => {
+    const s = sources.find(x => x.id === sid);
+    return s ? nameOf(s) : '';
+  };
 
   const applyOpp = (sid: string, oid: string) => {
     setSources(prev => prev.map(s => {
@@ -366,7 +449,7 @@ export default function DataCollection() {
     }));
     setConfirm(null);
     setAck(false);
-    toast.success('Transformation filter applied');
+    toast.success(`${nameById(sid)} — transformation filter applied`);
   };
 
   const applyMany = (sid: string, ids: string[]) => {
@@ -390,7 +473,7 @@ export default function DataCollection() {
     setConfirm(null);
     setAck(false);
     toast.success(
-      `${chosen.length} transformation filter${chosen.length !== 1 ? 's' : ''} applied — saving ${money(total)}/mo`
+      `${nameOf(src)} — ${chosen.length} transformation filter${chosen.length !== 1 ? 's' : ''} applied, saving ${money(total)}/mo`
     );
   };
 
@@ -403,13 +486,13 @@ export default function DataCollection() {
       filters: s.filters.map(f => f.id === fid ? { ...f, active: nowOn } : f),
     }));
     toast.success(nowOn
-      ? 'Filter enabled — takes effect within 15 minutes'
-      : 'Filter paused — ingestion resumes within 15 minutes');
+      ? `${nameById(sid)} — filter enabled, takes effect within 15 minutes`
+      : `${nameById(sid)} — filter paused, ingestion resumes within 15 minutes`);
   };
 
   const removeFilter = (sid: string, fid: string) => {
     setSources(prev => prev.map(s => s.id !== sid ? s : { ...s, filters: s.filters.filter(f => f.id !== fid) }));
-    toast.success('Filter removed — ingestion resumes within 15 minutes');
+    toast.success(`${nameById(sid)} — filter removed, ingestion resumes within 15 minutes`);
   };
 
   const openQuery = (sid: string) => {
@@ -449,7 +532,7 @@ export default function DataCollection() {
     }));
     setExcluded([]);
     setQueryId(null);
-    toast.success('Custom transformation filter created');
+    toast.success(querySrc ? `${nameOf(querySrc)} — custom transformation filter created` : 'Custom transformation filter created');
   };
 
   // ── Query view: replaces the page body rather than stacking on it, since it
@@ -460,14 +543,14 @@ export default function DataCollection() {
         <div className="flex items-center gap-4 px-6 py-3.5 border-b border-[var(--stroke)] shrink-0">
           <button
             onClick={() => setQueryId(null)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back
           </button>
           <div>
             <p className="text-sm font-semibold text-[#092E3F]">
-              Query <span>{querySrc.name}</span>
+              Query <span>{nameOf(querySrc)}</span>
             </p>
             <p className="text-xs text-[#6b828c]">
               Row-level cost insight · last 30 days ·{' '}
@@ -477,7 +560,7 @@ export default function DataCollection() {
           <div className="flex-1" />
           <button
             onClick={() => toast.success('Query returned 8 rows in 1.4s')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#092E3F] text-white rounded-[8px] text-xs font-medium hover:bg-[#092E3F]/90 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#092E3F] text-white rounded-[8px] text-sm font-medium hover:bg-[#092E3F]/90 transition-colors"
           >
             <Play className="w-3.5 h-3.5" />
             Run query
@@ -597,17 +680,17 @@ export default function DataCollection() {
             <div className="flex gap-2.5 px-3 py-3 mb-4 bg-[#f7efdf] border-l-2 border-[#c07d1e] rounded-[8px]">
               <AlertTriangle className="w-4 h-4 text-[#c07d1e] shrink-0 mt-0.5" />
               <p className="text-xs leading-relaxed text-[#8a5f16]">
-                Excluded events are dropped before ingestion. They cannot be recovered or queried later.
+                Excluded events are dropped before ingestion into {workspaceOf(querySrc)}. They cannot be recovered or queried later.
                 Filter only what you are confident is not needed to trigger or investigate an incident.
               </p>
             </div>
 
             <button
               onClick={createFromDraft}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#2A96A8] text-white rounded-[8px] text-xs font-medium hover:bg-[#1e7d8f] transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#2A96A8] text-white rounded-[8px] text-sm font-medium hover:bg-[#1e7d8f] transition-colors"
             >
               <Filter className="w-3.5 h-3.5" />
-              Create transformation filter
+              {ws.single ? 'Create transformation filter' : `Create filter in ${querySrc.tenant}`}
             </button>
             <button
               onClick={() => setExcluded([])}
@@ -637,7 +720,9 @@ export default function DataCollection() {
                 <span className="px-1.5 py-0.5 rounded-[8px] text-[10px] font-medium bg-[#e5f2f4] text-[#1e7d8f]">Cost</span>
               </div>
               <p className="text-sm text-[#092E3F]/60">
-                Identify redundant logs, cut ingestion cost, and keep every security-critical event.
+                {ws.single
+                  ? `Identify redundant logs in your workspace, cut ingestion cost, and keep every security-critical event.`
+                  : 'Identify redundant logs across every tenant, cut ingestion cost, and keep every security-critical event.'}
               </p>
             </div>
           </div>
@@ -645,53 +730,66 @@ export default function DataCollection() {
 
         {/* Totals */}
         <div className="grid grid-cols-5 gap-4 mb-6">
-          <StatCard label="30-day est. spend" value={money(totals.spend)} sub={`across ${sources.length} log sources`} />
+          <StatCard
+            label="30-day est. spend"
+            value={money(totals.spend)}
+            sub={ws.single
+              ? `across ${scoped.length} log sources`
+              : `combined, ${scoped.length} log sources in ${tenantsLabel(totals.tenants)}`}
+          />
           <StatCard label="Data ingested" value={`${totals.volume.toFixed(2)} TB`} sub={`${totals.events.toFixed(1)}M events`} />
           <StatCard
             label="Active filters"
             value={`${totals.filterActive} of ${totals.filterTotal}`}
             sub={totals.filterTotal - totals.filterActive === 0
               ? 'all transformation filters live'
-              : `${totals.filterTotal - totals.filterActive} configured but paused`}
+              : ws.single
+                ? `${totals.filterTotal - totals.filterActive} configured but paused`
+                : `${totals.filterTotal - totals.filterActive} paused, in ${tenantsLabel(totals.pausedTenants)}`}
           />
           <StatCard label="Already saving" value={`${money(totals.saved)}/mo`} sub="per month, from live filters" accent />
           <div className="bg-[#092E3F] rounded-[8px] p-4">
             <p className="text-[10px] font-medium uppercase tracking-wide text-[#2A96A8]">Identified savings</p>
             <p className="text-2xl font-semibold text-white tabular-nums mt-1">{money(totals.opp)}/mo</p>
-            <p className="text-xs text-white/55 mt-0.5">{totals.oppCount} recommendations open</p>
+            <p className="text-xs text-white/55 mt-0.5">
+              {ws.single
+                ? `${totals.oppCount} recommendations open`
+                : `${totals.oppCount} recommendations open across ${tenantsLabel(totals.oppTenants)}`}
+            </p>
           </div>
         </div>
 
         {/* Section header */}
-        <div className="flex items-center gap-3 mb-4 flex-wrap">
-          <h2 className="text-sm font-semibold text-[#092E3F]">Log Sources</h2>
-          {list.length !== sources.length && (
-            <span className="text-xs text-[#6b828c]">{list.length} matching</span>
+        <ListTitle title="Log Sources" count={list.length} />
+        <div className="flex items-center gap-3 flex-wrap mb-3">
+          <SearchBox value={q} onChange={setQ} placeholder={ws.single ? 'Search log sources' : 'Search log sources or tenants'} />
+          {!ws.single && (
+            <TenantSelect value={tenantFilter} onChange={setTenantFilter} tenants={tenantsIn(sources, s => s.tenant)} />
           )}
-          <div className="flex-1" />
-          <div className="relative w-[220px]">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#6b828c]" />
-            <input
-              value={q}
-              onChange={e => setQ(e.target.value)}
-              placeholder="Search log sources"
-              className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-[var(--stroke)] rounded-[8px] text-xs text-[#092E3F] placeholder:text-[#b7c4c9] focus:outline-none focus:border-[#2A96A8]"
-            />
-          </div>
-          <button className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F] hover:bg-[#f6f6f6] transition-colors">
-            <Calendar className="w-3.5 h-3.5 text-[#6b828c]" />
-            Last 30 days
-            <ChevronDown className="w-3.5 h-3.5 text-[#6b828c]" />
-          </button>
-          <span className="text-xs text-[#6b828c]">Sort</span>
-          <button className="inline-flex items-center gap-2 px-3 py-1.5 bg-white border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F] hover:bg-[#f6f6f6] transition-colors">
-            Highest spend
-            <ChevronDown className="w-3.5 h-3.5 text-[#6b828c]" />
-          </button>
-          <div className="inline-flex p-0.5 bg-[#f1f4f5] rounded-[8px]">
-            <ViewBtn active={view === 'cards'} onClick={() => setView('cards')} icon={LayoutGrid}>Cards</ViewBtn>
-            <ViewBtn active={view === 'table'} onClick={() => setView('table')} icon={Table2}>Table</ViewBtn>
-          </div>
+          <MenuButton
+            label="Period"
+            icon={Calendar}
+            value={period}
+            onChange={setPeriod}
+            options={['Last 7 days', 'Last 30 days', 'Last 90 days'].map(p => ({ value: p, label: p }))}
+          />
+          <MenuButton
+            label="Sort"
+            icon={ArrowUpDown}
+            prefix="Sort:"
+            value={sort}
+            onChange={v => setSort(v as SortKey)}
+            align="right"
+            options={(Object.keys(SORTS) as SortKey[]).map(k => ({ value: k, label: SORTS[k].label }))}
+          />
+          <ViewToggle
+            value={view}
+            onChange={setView}
+            options={[
+              { id: 'cards', icon: LayoutGrid, title: 'Card view' },
+              { id: 'table', icon: Table2, title: 'Table view' },
+            ]}
+          />
         </div>
 
         {view === 'cards' ? (
@@ -706,10 +804,13 @@ export default function DataCollection() {
                     <div className="w-9 h-9 rounded-[8px] bg-[#e5f2f4] flex items-center justify-center shrink-0">
                       <Icon className="w-4.5 h-4.5 text-[#1e7d8f]" />
                     </div>
-                    <p className="flex-1 min-w-0 text-sm font-semibold text-[#092E3F] truncate">{s.name}</p>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-[#092E3F] truncate">{s.name}</p>
+                      {!ws.single && <p className="text-[11px] truncate"><TenantLink tenant={s.tenant} className="text-[#1e7d8f] hover:text-[#092E3F]" /></p>}
+                    </div>
                     <button
                       onClick={() => { setDetailId(s.id); setTab('opps'); }}
-                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
+                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
                     >
                       Details
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -750,10 +851,11 @@ export default function DataCollection() {
                         </button>
                         <button
                           onClick={() => { setConfirm({ sid: s.id, oid: top.id }); setAck(false); }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2A96A8] text-white rounded-[8px] text-xs font-medium hover:bg-[#1e7d8f] transition-colors"
+                          title={`Apply this filter to ${nameOf(s)}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2A96A8] text-white rounded-[8px] text-sm font-medium hover:bg-[#1e7d8f] transition-colors"
                         >
                           <Filter className="w-3.5 h-3.5" />
-                          Apply filter
+                          {ws.single ? 'Apply filter' : `Apply to ${s.tenant}`}
                         </button>
                       </div>
                     </div>
@@ -777,7 +879,7 @@ export default function DataCollection() {
                     <div className="flex-1" />
                     <button
                       onClick={() => openQuery(s.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#092E3F] rounded-[8px] text-xs font-medium text-[#092E3F] hover:bg-[#f6f6f6] transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F] hover:border-[#2A96A8] transition-colors"
                     >
                       <Terminal className="w-3.5 h-3.5" />
                       Create with Query
@@ -810,7 +912,10 @@ export default function DataCollection() {
                             ? <ChevronDown className="w-4 h-4 text-[#87999f] shrink-0" />
                             : <ChevronRight className="w-4 h-4 text-[#87999f] shrink-0" />}
                           <Icon className="w-4 h-4 text-[#1e7d8f] shrink-0" />
-                          <p className="min-w-0 text-sm font-medium text-[#092E3F] truncate">{s.name}</p>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[#092E3F] truncate">{s.name}</p>
+                            {!ws.single && <p className="text-[11px] truncate"><TenantLink tenant={s.tenant} className="text-[#1e7d8f] hover:text-[#092E3F]" /></p>}
+                          </div>
                         </div>
                         <div className="text-sm font-semibold text-[#092E3F] tabular-nums">{money(s.spendN)}</div>
                         <div className="text-sm text-[#092E3F]/80 tabular-nums">{s.eventsN.toFixed(1)}M</div>
@@ -842,10 +947,11 @@ export default function DataCollection() {
                           <button
                             onClick={e => {
                               e.stopPropagation();
-                              if (!top) { toast.error(`No open recommendations for ${s.name}`); return; }
+                              if (!top) { toast.error(`No open recommendations for ${nameOf(s)}`); return; }
                               setConfirm({ sid: s.id, oid: top.id });
                               setAck(false);
                             }}
+                            title={top ? `Apply the top recommendation to ${nameOf(s)}` : undefined}
                             className="px-3 py-1.5 bg-[#2A96A8] text-white rounded-[8px] text-sm font-medium hover:bg-[#1e7d8f] transition-colors"
                           >
                             Apply
@@ -879,6 +985,7 @@ export default function DataCollection() {
                                 </span>
                                 <button
                                   onClick={e => { e.stopPropagation(); setConfirm({ sid: s.id, oid: o.id }); setAck(false); }}
+                                  title={`Apply this filter to ${nameOf(s)}`}
                                   className="shrink-0 px-3 py-1.5 bg-[#2A96A8] text-white rounded-[8px] text-sm font-medium hover:bg-[#1e7d8f] transition-colors"
                                 >
                                   Apply
@@ -940,7 +1047,14 @@ export default function DataCollection() {
                 <div className="w-9 h-9 rounded-[8px] bg-white/10 flex items-center justify-center shrink-0">
                   <Icon className="w-4.5 h-4.5 text-[#2A96A8]" />
                 </div>
-                <p className="flex-1 min-w-0 text-base font-semibold text-white truncate">{detail.name}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-base font-semibold text-white truncate">{detail.name}</p>
+                  {!ws.single && (
+                    <p className="text-xs text-white/55 mt-0.5">
+                      <TenantLink tenant={detail.tenant} className="text-[#7fd0dc] hover:text-white" />&rsquo;s workspace
+                    </p>
+                  )}
+                </div>
                 <button
                   onClick={() => setDetailId(null)}
                   className="w-8 h-8 flex items-center justify-center hover:bg-white/10 rounded-[8px] transition-colors shrink-0"
@@ -977,10 +1091,10 @@ export default function DataCollection() {
                         setAck(false);
                         setBulkSel(detail.opps.map(o => o.id));
                       }}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2A96A8] text-white rounded-[8px] text-xs font-medium hover:bg-[#1e7d8f] transition-colors"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2A96A8] text-white rounded-[8px] text-sm font-medium hover:bg-[#1e7d8f] transition-colors"
                     >
                       <Filter className="w-3.5 h-3.5" />
-                      Apply all {detail.opps.length}
+                      {ws.single ? `Apply all ${detail.opps.length}` : `Apply all ${detail.opps.length} to ${detail.tenant}`}
                     </button>
                   </div>
                 )}
@@ -995,7 +1109,7 @@ export default function DataCollection() {
                     <p className="text-[11px] text-[#092E3F]/80 bg-[#f6f6f6] border border-[var(--stroke)] rounded-[8px] px-3 py-2 mb-3 whitespace-pre-wrap break-words">
                       {o.kql}
                     </p>
-                    <p className="text-xs text-[#092E3F]/70 mb-3 leading-relaxed">{o.rationale}</p>
+                    <p className="text-xs text-[#092E3F]/70 mb-3 leading-relaxed">{inScope(o.rationale, detail.tenant, ws.single)}</p>
                     <div className="flex items-center gap-5">
                       <div>
                         <p className="text-[10px] font-medium uppercase tracking-wide text-[#6b828c]">Est. monthly saving</p>
@@ -1008,10 +1122,11 @@ export default function DataCollection() {
                       <div className="flex-1" />
                       <button
                         onClick={() => { setConfirm({ sid: detail.id, oid: o.id }); setAck(false); }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#2A96A8] text-white rounded-[8px] text-xs font-medium hover:bg-[#1e7d8f] transition-colors"
+                        title={`Apply this filter to ${nameOf(detail)}`}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#2A96A8] text-white rounded-[8px] text-sm font-medium hover:bg-[#1e7d8f] transition-colors"
                       >
                         <Filter className="w-3.5 h-3.5" />
-                        Apply filter
+                        {ws.single ? 'Apply filter' : `Apply to ${detail.tenant}`}
                       </button>
                     </div>
                   </div>
@@ -1025,13 +1140,11 @@ export default function DataCollection() {
                 {tab === 'filters' && detail.filters.map(f => (
                   <div key={f.id} className="border border-[var(--stroke)] rounded-[8px] p-4">
                     <div className="flex items-center gap-2.5 mb-2">
-                      <button
-                        onClick={() => toggleFilter(detail.id, f.id)}
+                      <Switch
+                        on={f.active}
+                        onChange={() => toggleFilter(detail.id, f.id)}
                         title={f.active ? 'Pause this filter' : 'Enable this filter'}
-                        className={`shrink-0 w-8 h-[18px] rounded-full relative transition-colors ${f.active ? 'bg-[#2f7d52]' : 'bg-gray-300'}`}
-                      >
-                        <span className={`absolute top-0.5 w-3.5 h-3.5 rounded-full bg-white transition-transform ${f.active ? 'translate-x-4' : 'translate-x-0.5'}`} />
-                      </button>
+                      />
                       <p className={`flex-1 text-sm font-medium ${f.active ? 'text-[#092E3F]' : 'text-[#092E3F]/50'}`}>{f.title}</p>
                       <span className="shrink-0 text-xs text-[#6b828c]">{f.active ? f.since : 'Paused'}</span>
                     </div>
@@ -1047,7 +1160,7 @@ export default function DataCollection() {
                       <div className="flex-1" />
                       <button
                         onClick={() => removeFilter(detail.id, f.id)}
-                        className="px-3.5 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#b73520] hover:bg-[#fdf1ef] transition-colors"
+                        className="px-3.5 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#b73520] hover:bg-[#fdf1ef] transition-colors"
                       >
                         Remove
                       </button>
@@ -1059,7 +1172,7 @@ export default function DataCollection() {
               <div className="border-t border-[var(--stroke)] px-6 py-3.5 flex items-center gap-2.5 shrink-0">
                 <button
                   onClick={() => openQuery(detail.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#092E3F] rounded-[8px] text-xs font-medium text-[#092E3F] hover:bg-[#f6f6f6] transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F] hover:border-[#2A96A8] transition-colors"
                 >
                   <Terminal className="w-3.5 h-3.5" />
                   Create with Query
@@ -1067,7 +1180,7 @@ export default function DataCollection() {
                 <div className="flex-1" />
                 <button
                   onClick={() => setDetailId(null)}
-                  className="px-3.5 py-2 border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
+                  className="px-3.5 py-2 border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
                 >
                   Close
                 </button>
@@ -1091,7 +1204,7 @@ export default function DataCollection() {
                     : `Apply ${bulkChosen.length} of ${bulkOpps.length} transformation filters`}
               </p>
               <p className="text-xs text-[#6b828c] mt-0.5">
-                On <span className="font-medium text-[#092E3F]/80">{confirmSrc.name}</span>
+                On <span className="font-medium text-[#092E3F]/80">{nameOf(confirmSrc)}</span>
                 {confirmOpp
                   ? ` · ${confirmOpp.title}`
                   : bulkChosen.length === bulkOpps.length
@@ -1130,9 +1243,13 @@ export default function DataCollection() {
                 </>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 gap-3 mb-4">
+                  {/* A bulk apply is still one table in one workspace. Saying so
+                      outright is what keeps "Apply all" from reading as all
+                      tenants when the page behind it shows sixty. */}
+                  <div className={`grid ${ws.single ? 'grid-cols-2' : 'grid-cols-3'} gap-3 mb-4`}>
                     <MiniStat label="Monthly saving" value={`${money(bulkSave)}/mo`} accent />
                     <MiniStat label="Filters" value={`${bulkChosen.length} of ${bulkOpps.length}`} />
+                    {!ws.single && <MiniStat label="Tenants touched" value={`1 · ${confirmSrc.tenant}`} />}
                   </div>
 
                   <div className="flex items-center gap-2 mb-2">
@@ -1180,7 +1297,7 @@ export default function DataCollection() {
               <div className="flex gap-2.5 px-3 py-3 bg-[#f7efdf] border-l-2 border-[#c07d1e] rounded-[8px]">
                 <AlertTriangle className="w-4 h-4 text-[#c07d1e] shrink-0 mt-0.5" />
                 <p className="text-xs leading-relaxed text-[#8a5f16]">
-                  Matching events are dropped before they reach your workspace. They will not appear in hunting
+                  Matching events are dropped before they reach {workspaceOf(confirmSrc)}. They will not appear in hunting
                   queries, analytics rules or investigations, and cannot be recovered retroactively.
                 </p>
               </div>
@@ -1204,19 +1321,19 @@ export default function DataCollection() {
             <div className="flex justify-end gap-2.5 px-6 py-4 border-t border-[var(--stroke)] bg-[#fafbfb] shrink-0">
               <button
                 onClick={() => { setConfirm(null); setAck(false); }}
-                className="px-4 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
+                className="px-4 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F] hover:border-[#2A96A8] transition-colors"
               >
                 Cancel
               </button>
               <button
                 onClick={() => confirmOpp ? applyOpp(confirm!.sid, confirm!.oid!) : applyMany(confirm!.sid, bulkSel)}
                 disabled={!ack || (!confirmOpp && bulkChosen.length === 0)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2A96A8] text-white rounded-[8px] text-xs font-medium hover:bg-[#1e7d8f] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2A96A8] text-white rounded-[8px] text-sm font-medium hover:bg-[#1e7d8f] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <Filter className="w-3.5 h-3.5" />
                 {confirmOpp
-                  ? 'Apply filter'
-                  : `Apply ${bulkChosen.length} filter${bulkChosen.length !== 1 ? 's' : ''}`}
+                  ? `Apply filter${ws.single ? '' : ` to ${confirmSrc.tenant}`}`
+                  : `Apply ${bulkChosen.length} filter${bulkChosen.length !== 1 ? 's' : ''}${ws.single ? '' : ` to ${confirmSrc.tenant}`}`}
               </button>
             </div>
           </div>
@@ -1251,25 +1368,6 @@ function MiniStat({ label, value, accent }: { label: string; value: string; acce
       <p className="text-[10px] font-medium uppercase tracking-wide text-[#6b828c]">{label}</p>
       <p className={`text-base font-semibold tabular-nums mt-0.5 ${accent ? 'text-[#2f7d52]' : 'text-[#092E3F]'}`}>{value}</p>
     </div>
-  );
-}
-
-function ViewBtn({ active, onClick, icon: Icon, children }: {
-  active: boolean; onClick: () => void; icon: typeof Database; children: React.ReactNode;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] text-xs font-medium transition-colors ${
-        active
-          ? 'bg-white text-[#092E3F] shadow-[0px_1px_2px_0px_rgba(9,46,63,0.10)]'
-          : 'text-[#092E3F]/55 hover:text-[#092E3F]/80'
-      }`}
-    >
-      <Icon className="w-3.5 h-3.5" />
-      {children}
-    </button>
   );
 }
 

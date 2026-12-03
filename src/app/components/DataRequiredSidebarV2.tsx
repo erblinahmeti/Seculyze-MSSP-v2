@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, KeyboardEvent } from 'react';
 import { PinnableDrawer } from './SidePanel';
+import { useWorkspace } from './WorkspaceContext';
 import {
   X, AlertCircle, CheckCircle, ChevronDown, ChevronUp, ChevronLeft,
   Loader2, Building2, Code2,
@@ -304,7 +305,10 @@ function TenantQueryCard({
 
 export default function DataRequiredSidebarV2({ rule, onClose, onBack, onEnabled }: DataRequiredSidebarV2Props) {
   const qParams = rule.queryParams ?? [];
-  const tenants = rule.targetClients ?? [];
+  // Single-tenant view is its own product: one workspace, one query to fill
+  // in. It reuses the per-tenant card with a single entry, labelled as yours.
+  const { single } = useWorkspace();
+  const tenants = single ? ['Your workspace'] : (rule.targetClients ?? []);
   const query = rule.kqlQuery ?? '';
 
   // tenantValues[tenant][paramId] = string[]
@@ -338,7 +342,7 @@ export default function DataRequiredSidebarV2({ rule, onClose, onBack, onEnabled
     if (!allReady || deploying) return;
     setDeploying(true);
     await new Promise(res => setTimeout(res, 800));
-    toast.success(`Query parameters configured for ${tenants.length} tenant${tenants.length !== 1 ? 's' : ''}`);
+    toast.success(single ? 'Query parameters configured' : `Query parameters configured for ${tenants.length} tenant${tenants.length !== 1 ? 's' : ''}`);
     await new Promise(res => setTimeout(res, 600));
     setDeployed(true);
     toast.success(`Rule enabled: ${rule.name}`);
@@ -394,15 +398,16 @@ export default function DataRequiredSidebarV2({ rule, onClose, onBack, onEnabled
               <div className="flex items-start gap-3">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-sm text-[#092E3F] font-medium mb-1">Fill in the query for each tenant</p>
+                  <p className="text-sm text-[#092E3F] font-medium mb-1">{single ? 'Fill in the query' : 'Fill in the query for each tenant'}</p>
                   <p className="text-xs text-[#092E3F]/70">
-                    Each tenant runs this rule with its own values. Edit the <code className="bg-amber-100 px-1 rounded-[8px]">dynamic([…])</code> slots directly inside the query — type a value and press <kbd className="bg-white border border-amber-200 px-1 rounded-[8px] text-[10px]">Enter</kbd> to add it.
+                    {single ? 'This rule runs with your own values.' : 'Each tenant runs this rule with its own values.'} Edit the <code className="bg-amber-100 px-1 rounded-[8px]">dynamic([…])</code> slots directly inside the query — type a value and press <kbd className="bg-white border border-amber-200 px-1 rounded-[8px] text-[10px]">Enter</kbd> to add it.
                   </p>
                 </div>
               </div>
             </div>
 
             {/* Progress */}
+            {!single && (
             <div className="flex items-center justify-between">
               <p className="text-xs text-[#6b828c]">
                 <span className="font-semibold text-[#092E3F]">{tenantsReady}</span> of{' '}
@@ -414,6 +419,7 @@ export default function DataRequiredSidebarV2({ rule, onClose, onBack, onEnabled
                 </span>
               )}
             </div>
+            )}
 
             {/* Tenant query cards */}
             <div className="space-y-3">
@@ -439,16 +445,18 @@ export default function DataRequiredSidebarV2({ rule, onClose, onBack, onEnabled
                   allReady ? 'bg-green-100 text-green-700' : 'bg-[#e5f2f4] text-[#6b828c]'
                 }`}>1</div>
                 <div>
-                  <p className="text-xs text-[#092E3F]">Query parameters are configured per tenant — or fall back to the default values</p>
+                  <p className="text-xs text-[#092E3F]">{single ? 'Your query parameters are saved with the rule' : 'Query parameters are configured per tenant — or fall back to the default values'}</p>
                   <p className="text-[10px] text-[#6b828c] mt-0.5">
-                    Each tenant's <code>dynamic([…])</code> values are written into its copy of the query before deployment
+                    {single
+                      ? <>Your <code>dynamic([…])</code> values are written into the query before deployment</>
+                      : <>Each tenant's <code>dynamic([…])</code> values are written into its copy of the query before deployment</>}
                   </p>
                 </div>
               </div>
               <div className="flex items-start gap-2.5">
                 <div className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5 bg-[#e5f2f4] text-[#6b828c]">2</div>
                 <div className="flex-1">
-                  <p className="text-xs text-[#092E3F]">What this means for each tenant</p>
+                  <p className="text-xs text-[#092E3F]">{single ? 'What this means for the rule' : 'What this means for each tenant'}</p>
                   <div className="mt-2 space-y-1.5">
                     <div className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#b7c4c9] shrink-0 mt-1.5" />
@@ -508,7 +516,7 @@ export default function DataRequiredSidebarV2({ rule, onClose, onBack, onEnabled
                 {deploying
                   ? 'Deploying…'
                   : !allReady
-                    ? `Configure Rule (${tenantsReady}/${tenants.length} ready)`
+                    ? (single ? 'Configure Rule' : `Configure Rule (${tenantsReady}/${tenants.length} ready)`)
                     : 'Deploy & Enable Rule'
                 }
               </button>

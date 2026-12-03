@@ -1,5 +1,3 @@
-import PlaybookMapping from './PlaybookMapping';
-import { takeRequestedPlaybooks } from './playbookInstalls';
 import { useState, useMemo } from 'react';
 import { toast } from 'sonner@2.0.3';
 import {
@@ -9,7 +7,7 @@ import {
 import {
   TRIGGER_BY_ID, CONDITION_BY_ID, ACTION_BY_ID,
   actionChangesCustomerSystems,
-  GROUP_LABEL, GROUP_SHORT, emptyFlow, cloneFlow as makeCopy,
+  GROUP_LABEL, GROUP_SHORT, emptyFlow, cloneFlow as makeCopy, makeKey,
   type Flow, type Group, type TriggerId,
 } from './flowRegister';
 import {
@@ -18,6 +16,8 @@ import {
 import FlowBuilderAB from './FlowBuilderAB';
 import Switch from './Switch';
 import AuditLogDrawer from './AuditLogDrawer';
+import { useWorkspace } from './WorkspaceContext';
+import { scopedTenants } from './playbookInstalls';
 import { useFlows } from './FlowsContext';
 import DeleteFlowDialog from './DeleteFlowDialog';
 import FlowReview from './FlowReview';
@@ -25,7 +25,7 @@ import ConfirmStopDialog from './ConfirmStopDialog';
 import FlowColumnsBuilder from './FlowColumnsBuilder';
 import { TABLE_SHELL, TABLE_HEAD, TABLE_TH, TABLE_BODY, TABLE_ROW, TABLE_TD } from './tableStyles';
 
-type Tab = 'recommended' | 'mine' | 'playbooks';
+type Tab = 'recommended' | 'mine';
 type View = 'list' | 'cards';
 
 const GROUPS: Group[] = ['alert', 'schedule', 'platform'];
@@ -44,6 +44,48 @@ const unapproved = (f: Flow) =>
   !f.conditions.some(c => c.id === 'approval' && c.value);
 
 const customersOf = (f: Flow) => f.conditions.find(c => c.id === 'customers')?.value;
+
+// ─── one tenant's workspace ──────────────────────────────────────────────────
+//
+// In a tenant's workspace the page is that tenant's automations: the flows
+// whose Customers include it, shared ones marked as shared. Anything started
+// here — a new flow, a recommendation switched on — is scoped to this tenant
+// only. Switching a recommendation on from inside Puma used to scope it to
+// every customer, which nobody looking at Puma would expect.
+//
+// Drafts with no Customers yet stay visible everywhere: they run nowhere, and
+// hiding them would lose them.
+
+const runsFor = (f: Flow, tenant: string) => {
+  const ts = scopedTenants(f);
+  return ts.length === 0 || ts.includes(tenant);
+};
+
+// In one tenant's view there are no other customers: a company using
+// Seculyze for itself only. The Customers condition is still set underneath,
+// so the flow runs here and nowhere else, but nothing on screen mentions it.
+// Recommendations that talk about "tenants" are reworded for one company.
+const SINGLE_NAME: Record<string, string> = { 'rec-05': 'Monthly security report' };
+/** The same rename for a flow already made from one, wherever its name shows. */
+const SINGLE_FLOW_NAME: Record<string, string> = { 'Monthly customer report': 'Monthly security report' };
+const ORIGINAL_NAME = Object.fromEntries(RECOMMENDATIONS.map(r => [r.id, r.name]));
+const SINGLE_REASON: Record<string, string> = {
+  'rec-03': 'Ransomware rules fired 6 times in 90 days. None of them are automated today.',
+  'rec-05': 'The monthly report is put together by hand today, on a different day each month.',
+  'rec-11': 'Ingestion went past the commitment tier twice last quarter, and nobody found out until the invoice.',
+};
+
+/** A flow's Customers set to one tenant, adding the condition if it has none. */
+function scopeTo(f: Flow, tenant: string): Flow {
+  const has = f.conditions.some(c => c.id === 'customers');
+  return {
+    ...f,
+    conditions: has
+      ? f.conditions.map(c => (c.id === 'customers' ? { ...c, value: tenant } : c))
+      : [{ key: makeKey(), id: 'customers', operator: 'is one of', value: tenant }, ...f.conditions],
+  };
+}
+
 
 interface Props {
   /** Supplied by App, so the drawer can hand off to the full audit page. */
@@ -68,15 +110,32 @@ interface Props {
 export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle, startTrigger }: Props = {}) {
   // Shared, so a flow created here survives navigating away and other pages
   // can see whether an automation already exists.
-  const { flows, setFlows } = useFlows();
+  const { flows: allFlows, setFlows } = useFlows();
+  const { single, tenant } = useWorkspace();
+  const here = single && tenant ? tenant : null;
+  // Everything below reads `flows`: every flow across the book, or this
+  // tenant's. Writes still go through setFlows on the whole list.
+  const flows = useMemo(() => (here ? allFlows.filter(f => runsFor(f, here)) : allFlows), [allFlows, here]);
+  /** A new flow, scoped to the tenant in view when there is one. */
+  const fresh = (f: Flow) => (here ? scopeTo(f, here) : f);
+  // From inside a tenant a recommendation is offered for that tenant only, so
+  // its sentence and the flow it adopts both say so.
+  const recsHere = useMemo(() => (here
+    ? RECOMMENDATIONS.map(r => ({
+        ...r,
+        name: SINGLE_NAME[r.id] ?? r.name,
+        reason: SINGLE_REASON[r.id] ?? r.reason,
+        // Off screen: fresh() pins Customers to this tenant when it is adopted.
+        conditions: r.conditions.filter(c => c[0] !== 'customers'),
+      }))
+    : RECOMMENDATIONS), [here]);
+
   const [editing, setEditing] = useState<Flow | null>(
-    () => (startTrigger ? { ...emptyFlow(), trigger: startTrigger } : null));
+    () => (startTrigger ? fresh({ ...emptyFlow(), trigger: startTrigger }) : null));
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState<Group | 'all'>('all');
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  // An incident's "Map in the Playbooks table" lands here, at that action.
-  const [wantedAction] = useState(() => (lockBuilder === 'C' ? takeRequestedPlaybooks() : null));
-  const [tab, setTab] = useState<Tab>(wantedAction ? 'playbooks' : 'recommended');
+  const [tab, setTab] = useState<Tab>('recommended');
   // `null` is closed; a string scopes the log to that flow, '' to everything.
   const [auditFor, setAuditFor] = useState<string | null>(null);
   const [view, setView] = useState<View>('list');
@@ -105,16 +164,16 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
   // switched off, and running. The switch shows the third; `adopted` tells the
   // first two apart so an existing-but-paused flow isn't offered as if it were
   // new.
-  const adoptedOf = (r: Recommendation) => flows.find(f => f.name === r.name);
+  const adoptedOf = (r: Recommendation) => flows.find(f => f.name === r.name || f.name === ORIGINAL_NAME[r.id]);
   const recOn = (r: Recommendation) => !!adoptedOf(r)?.isActive;
-  const openRecs = RECOMMENDATIONS.filter(r => !recOn(r));
+  const openRecs = recsHere.filter(r => !recOn(r));
 
-  const recs = useMemo(() => RECOMMENDATIONS.filter(r => {
+  const recs = useMemo(() => recsHere.filter(r => {
     const q = search.toLowerCase();
     return !q || r.name.toLowerCase().includes(q) || r.reason.toLowerCase().includes(q);
-  }), [search]);
+  }), [search, recsHere]);
 
-  const adopt = (r: Recommendation) => setEditing(adoptedOf(r) ?? recommendationToFlow(r));
+  const adopt = (r: Recommendation) => setEditing(adoptedOf(r) ?? fresh(recommendationToFlow(r)));
 
   /**
    * Turning one on adopts it if it isn't already a flow. Turning it off keeps
@@ -128,7 +187,7 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
       toast.success(`${existing.isActive ? 'Disabled' : 'Enabled'}: ${r.name}`);
       return;
     }
-    setFlows(prev => [...prev, { ...recommendationToFlow(r), isActive: true }]);
+    setFlows(prev => [...prev, { ...fresh(recommendationToFlow(r)), isActive: true }]);
     toast.success(`Enabled: ${r.name}`);
   };
 
@@ -299,7 +358,7 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
               <ScrollText className="w-4 h-4" /> Audit log
             </button>
             <button
-              onClick={() => setEditing(emptyFlow())}
+              onClick={() => setEditing(fresh(emptyFlow()))}
               className="flex items-center gap-2 px-4 py-2 bg-[#092e3f] text-white rounded-[8px] text-sm font-medium hover:bg-[#092e3f]/90 transition-colors"
             >
               <Plus className="w-4 h-4" /> New flow
@@ -311,14 +370,14 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
         <div className="grid grid-cols-3 gap-4 mb-6">
           <StatCard icon={Workflow} tint="text-[#2A96A8]" label="Active flows"
             value={<>{activeCount}<span className="text-sm text-[#6b828c] font-normal"> / {flows.length}</span></>} />
-          <StatCard icon={ShieldCheck} tint="text-[#2A96A8]" label="Can change customer systems" value={changingCount}
+          <StatCard icon={ShieldCheck} tint="text-[#2A96A8]" label={here ? 'Can change your systems' : 'Can change customer systems'} value={changingCount}
             hint="Isolate, disable, revoke, reset, block, quarantine — or run any playbook" />
           <StatCard
             icon={AlertTriangle}
             tint={riskyCount > 0 ? 'text-[#c07d1e]' : 'text-[#2f7d52]'}
             label="Running without approval"
             value={riskyCount}
-            hint={riskyCount === 0 ? 'Every change to a customer system has a human in the loop' : 'No human in the loop on these'}
+            hint={riskyCount === 0 ? `Every change to ${here ? 'your systems' : 'a customer system'} has a human in the loop` : 'No human in the loop on these'}
           />
         </div>
 
@@ -326,12 +385,9 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
             Your own flows are one click away and keep their own filters. */}
         <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
           <div className="flex items-center gap-1 bg-[#eef1f3] rounded-[8px] p-1">
-            {/* Playbooks only on the page version C lives on — it is where the
-                builder's "Map theirs" leads, and the other versions are retired. */}
             {([
               ['recommended', 'Recommended', openRecs.length],
               ['mine', 'Your flows', flows.length],
-              ...(lockBuilder === 'C' ? [['playbooks', 'Playbooks', null]] : []),
             ] as [Tab, string, number | null][]).map(
               ([id, label, n]) => (
                 <button
@@ -398,8 +454,6 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
           </>
         )}
 
-        {tab === 'playbooks' && <PlaybookMapping initialAction={wantedAction} />}
-
         {tab === 'mine' && (
           <>
         {/* Filters */}
@@ -434,8 +488,8 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
             <table className="w-full text-sm">
               <thead className={TABLE_HEAD}>
                 <tr>
-                  {['Flow', 'Starts on', 'Only when', 'Customers', 'Status', 'Last run', 'Runs (30d)', 'Enabled'].map((h, i) => (
-                    <th key={i} className={`${TABLE_TH} ${i === 7 ? 'w-28' : ''}`}>{h}</th>
+                  {['Flow', 'Starts on', 'Only when', ...(here ? [] : ['Customers']), 'Status', 'Last run', 'Runs (30d)', 'Enabled'].map((h, i, all) => (
+                    <th key={h} className={`${TABLE_TH} ${i === all.length - 1 ? 'w-28' : ''}`}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -451,13 +505,13 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
                     >
                       <td className={TABLE_TD}>
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="text-sm font-medium text-[#092E3F]">{flow.name}</span>
+                          <span className="text-sm font-medium text-[#092E3F]">{here ? SINGLE_FLOW_NAME[flow.name] ?? flow.name : flow.name}</span>
                           {flow.isPrebuilt && (
                             <span className="px-1.5 py-0.5 rounded-[8px] text-[9px] font-semibold uppercase tracking-wide bg-[#eef1f3] text-[#5c707a]">Seculyze</span>
                           )}
                           {risky && (
                             <span
-                              title="Changes customer systems with no human in the loop"
+                              title={`Changes ${here ? 'your' : 'customer'} systems with no human in the loop`}
                               className="flex items-center gap-1 px-1.5 py-0.5 rounded-[8px] text-[9px] font-semibold uppercase tracking-wide bg-[#f7e6e4] text-[#c2453d]"
                             >
                               <AlertTriangle className="w-2.5 h-2.5" />no approval
@@ -493,23 +547,28 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
                         ) : <span className="text-sm text-[#87999f]">Not set</span>}
                       </td>
                       <td className={TABLE_TD}>
-                        {flow.conditions.length === 0
-                          ? <span className="text-sm text-[#87999f]">Always</span>
-                          : (
-                            <>
-                              <p className="text-sm text-[#092E3F]">{CONDITION_BY_ID[flow.conditions[0].id].name}</p>
-                              <p className="text-[10px] text-[#87999f] mt-0.5 truncate max-w-[180px]">
-                                {flow.conditions[0].operator} {flow.conditions[0].value}
-                                {flow.conditions.length > 1 ? ` +${flow.conditions.length - 1}` : ''}
-                              </p>
-                            </>
-                          )}
+                        {(() => {
+                          const shown = here ? flow.conditions.filter(c => c.id !== 'customers') : flow.conditions;
+                          return shown.length === 0
+                            ? <span className="text-sm text-[#87999f]">Always</span>
+                            : (
+                              <>
+                                <p className="text-sm text-[#092E3F]">{CONDITION_BY_ID[shown[0].id].name}</p>
+                                <p className="text-[10px] text-[#87999f] mt-0.5 truncate max-w-[180px]">
+                                  {shown[0].operator} {shown[0].value}
+                                  {shown.length > 1 ? ` +${shown.length - 1}` : ''}
+                                </p>
+                              </>
+                            );
+                        })()}
                       </td>
-                      <td className={TABLE_TD}>
-                        <span className={`text-sm ${customersOf(flow) ? 'text-[#092E3F]' : 'text-[#87999f]'}`}>
-                          {customersOf(flow) ?? 'Not scoped'}
-                        </span>
-                      </td>
+                      {!here && (
+                        <td className={TABLE_TD}>
+                          <span className={`text-sm ${customersOf(flow) ? 'text-[#092E3F]' : 'text-[#87999f]'}`}>
+                            {customersOf(flow) ?? 'Not scoped'}
+                          </span>
+                        </td>
+                      )}
                       <td className={TABLE_TD}>
                         <span className={`inline-flex items-center gap-1.5 text-sm ${flow.isActive ? 'text-[#2f7d52]' : 'text-[#87999f]'}`}>
                           <span className={`w-1.5 h-1.5 rounded-full ${flow.isActive ? 'bg-[#2f7d52]' : 'bg-[#b7c4c9]'}`} />

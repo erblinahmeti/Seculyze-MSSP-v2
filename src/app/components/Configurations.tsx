@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   SlidersHorizontal, Search, ChevronRight, ChevronDown, X, Building, Building2, LayoutGrid, Table2,
   Check, AlertTriangle, BookOpen, ExternalLink, CheckCircle2, AlertCircle,
-  Shuffle, Database, Boxes, Coins,
+  Shuffle, Database, Boxes, Coins, History, ScrollText,
 } from 'lucide-react';
+import { changesFor, type ConfigChange } from './configHistory';
+import { formatDateTime } from './dates';
 import {
   ITEMS, CLIENTS, KINDS, SCORE_MAX, SCORE_BAR, scoreFor, scoreTone, sentinelUrl,
   evidenceFor, evidenceAcross, findingGroups, NAME_LIMIT,
@@ -77,8 +79,10 @@ export default function Configurations({ onNavigate }: { onNavigate?: (page: str
   const [view, setView] = useState<'cards' | 'table'>('table');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const single = ws.single;
+  const scopeTenants = single ? [client] : CLIENTS;
   const needle = q.trim().toLowerCase();
 
   const rows = useMemo(() => ITEMS.map(item => {
@@ -155,6 +159,14 @@ export default function Configurations({ onNavigate }: { onNavigate?: (page: str
               The workspace settings behind each tenant's Configuration Score — and which ones are missing.
             </p>
           </div>
+          {/* Who changed what, when — across every setting in scope. */}
+          <button
+            onClick={() => { setDetailKey(null); setHistoryOpen(true); }}
+            className="ml-auto shrink-0 inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F] hover:border-[#2A96A8] hover:bg-[#f8fdfe] transition-colors"
+          >
+            <History className="w-4 h-4" />
+            Change history
+          </button>
         </div>
 
         {/* Score. The number Calibrate has been showing, with the two kinds of
@@ -317,15 +329,15 @@ export default function Configurations({ onNavigate }: { onNavigate?: (page: str
                   {/* No Evidence column. A workspace's figures belong to that
                       workspace, and across sixty there is no single value for
                       them — what needs doing goes in Attention instead. */}
-                  {['Setting', 'Type', single ? 'State' : 'Enabled', 'Documentation', 'Attention', 'Action']
+                  {['Setting', 'Type', single ? 'State' : 'Enabled', 'Last changed', 'Documentation', 'Attention', 'Action']
                     .map((h, i) => {
                       // The last two are the act-on-it columns, banded the way
                       // Incidents bands them.
-                      const banded = i >= 4;
+                      const banded = i >= 5;
                       return (
                         <th
                           key={i}
-                          className={`${banded ? `${TABLE_TH_TYPE} text-[#6b828c] bg-[#e5f2f4]` : TABLE_TH} ${i === 5 ? 'w-40' : ''}`}
+                          className={`${banded ? `${TABLE_TH_TYPE} text-[#6b828c] bg-[#e5f2f4]` : TABLE_TH} ${i === 6 ? 'w-40' : ''}`}
                         >
                           {h}
                         </th>
@@ -382,6 +394,23 @@ export default function Configurations({ onNavigate }: { onNavigate?: (page: str
                             </span>
                           </div>
                         )}
+                      </td>
+
+                      {/* Who last changed it, and when. Across the fleet that is
+                          the latest change on any tenant, so it names which. */}
+                      <td className={TABLE_TD}>
+                        {(() => {
+                          const last = changesFor(scopeTenants, item.key)[0];
+                          if (!last) return <span className="text-[#092E3F]/35">—</span>;
+                          return (
+                            <div className="min-w-0 max-w-[200px]">
+                              <p className="text-[#092E3F]/80 truncate" title={last.by}>{last.by}</p>
+                              <p className="text-[11px] text-[#87999f]">
+                                {single ? '' : `${last.tenant} · `}{formatDateTime(last.at)}
+                              </p>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Documentation only. Getting into Sentinel is Action. */}
@@ -482,6 +511,15 @@ export default function Configurations({ onNavigate }: { onNavigate?: (page: str
           onClose={() => setDetailKey(null)}
         />
       )}
+
+      {historyOpen && !detail && (
+        <ChangeHistoryPanel
+          tenants={scopeTenants}
+          single={single}
+          onClose={() => setHistoryOpen(false)}
+          onOpenSetting={key => { setHistoryOpen(false); setDetailKey(key); }}
+        />
+      )}
     </div>
   );
 }
@@ -520,6 +558,8 @@ function Detail({ item, client, single, onClose }: {
             <p className="text-[10px] font-medium uppercase tracking-wide text-[#6b828c] mb-1.5">While it is missing</p>
             <p className="text-sm text-[#092E3F] leading-relaxed">{item.cost}</p>
           </div>
+
+          <DecisionHistory key={item.key} events={changesFor(single ? [client] : CLIENTS, item.key)} showTenant={!single} />
 
           {/* Evidence is one workspace's, so it only appears when one is in
               view. Across the book the per-client list below carries each
@@ -659,6 +699,134 @@ function Detail({ item, client, single, onClose }: {
             </div>
           </div>
         </div>
+    </SidePanel>
+  );
+}
+
+// ─── Change history ──────────────────────────────────────────────────────────
+//
+// The same record two ways: folded under a setting in its detail panel, and
+// for every setting at once from the page header. Settings change in each
+// tenant's Sentinel workspace, so the entries come from its activity log.
+
+const changeLine = (c: ConfigChange, showTenant: boolean) =>
+  `Turned ${c.on ? 'on' : 'off'}${showTenant ? ` for ${c.tenant}` : ''} by ${c.by} on ${formatDateTime(c.at)}`;
+
+/** One setting's changes, folded under a count — as on the LLM settings. */
+function DecisionHistory({ events, showTenant }: { events: ConfigChange[]; showTenant: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  if (events.length === 0) {
+    return <p className="text-xs text-[#6b828c]">Decision history — no changes recorded.</p>;
+  }
+  const shown = all ? events : events.slice(0, 8);
+  return (
+    <div>
+      <button
+        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1 text-xs text-[#6b828c] hover:text-[#092E3F]"
+      >
+        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+        Decision history ({events.length})
+      </button>
+      {open && (
+        <>
+          <ul className="mt-2 ml-[18px] list-disc space-y-0.5 text-xs text-[#092E3F]/70 marker:text-[#092E3F]/50">
+            {shown.map((c, i) => <li key={i}>{changeLine(c, showTenant)}</li>)}
+          </ul>
+          {events.length > shown.length && (
+            <button onClick={() => setAll(true)} className="mt-1.5 ml-[18px] text-xs font-medium text-[#2A96A8] hover:text-[#1e7d8f]">
+              Show all {events.length}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ChangeHistoryPanel({ tenants, single, onClose, onOpenSetting }: {
+  tenants: string[];
+  single: boolean;
+  onClose: () => void;
+  onOpenSetting: (key: string) => void;
+}) {
+  const [q, setQ] = useState('');
+  const [limit, setLimit] = useState(50);
+  const all = changesFor(tenants);
+  const needle = q.trim().toLowerCase();
+  const matches = needle
+    ? all.filter(c => `${c.setting} ${c.tenant} ${c.by}`.toLowerCase().includes(needle))
+    : all;
+  const shown = matches.slice(0, limit);
+
+  return (
+    <SidePanel
+      id="configuration-history"
+      open
+      onClose={onClose}
+      header={
+        <>
+          <p className="flex items-center gap-1.5 text-[#2A96A8] text-xs uppercase tracking-widest mb-1">
+            <ScrollText className="w-3.5 h-3.5" /> Change history
+          </p>
+          <h2 className="text-white text-base font-semibold truncate">
+            {single ? tenants[0] : `All ${tenants.length} clients`}
+          </h2>
+          <p className="text-white/60 text-xs mt-0.5">
+            {all.length} change{all.length === 1 ? '' : 's'} · from each workspace&rsquo;s Azure activity log
+          </p>
+        </>
+      }
+      footer={
+        <div className="px-5 py-3 border-t border-[var(--stroke)] text-[11px] text-[#87999f]">
+          Showing {shown.length} of {matches.length}
+        </div>
+      }
+    >
+      <div className="shrink-0 px-5 py-3 border-b border-[var(--stroke)]">
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6b828c]" />
+          <input
+            value={q}
+            onChange={e => { setQ(e.target.value); setLimit(50); }}
+            placeholder={single ? 'Search a setting or person…' : 'Search a setting, client or person…'}
+            className="w-full pl-9 pr-3 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] placeholder:text-[#b7c4c9] focus:outline-none focus:border-[#2A96A8]"
+          />
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
+        {shown.length === 0 && <p className="px-5 py-6 text-sm text-[#6b828c]">No changes match.</p>}
+        {shown.map((c, i) => (
+          <button
+            key={i}
+            onClick={() => onOpenSetting(c.setting)}
+            title="Open this setting"
+            className="w-full text-left px-5 py-3 hover:bg-[#fafbfb] transition-colors"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${c.on ? 'bg-[#2f7d52]' : 'bg-[#b7c4c9]'}`} />
+              <span className="text-sm font-medium text-[#092E3F] truncate">{c.setting}</span>
+              <span className="text-sm text-[#092E3F]/70 shrink-0">turned {c.on ? 'on' : 'off'}</span>
+              {!single && (
+                <span className="ml-auto shrink-0 px-1.5 py-0.5 rounded-[4px] text-[11px] bg-[#eef1f3] text-[#5c707a]">{c.tenant}</span>
+              )}
+            </div>
+            <p className="text-xs text-[#6b828c] mt-0.5 ml-3.5">
+              by {c.by} on {formatDateTime(c.at)}
+            </p>
+          </button>
+        ))}
+        {matches.length > shown.length && (
+          <div className="px-5 py-3">
+            <button onClick={() => setLimit(l => l + 50)} className="text-xs font-medium text-[#2A96A8] hover:text-[#1e7d8f]">
+              Show 50 more
+            </button>
+          </div>
+        )}
+      </div>
     </SidePanel>
   );
 }

@@ -2,6 +2,7 @@ import { X, BellOff, RotateCcw, Globe, Users, Clock, Search } from 'lucide-react
 import { PinnableDrawer } from './SidePanel';
 import { useState } from 'react';
 import { type RuleDismissals } from './DismissRuleModal';
+import { useWorkspace } from './WorkspaceContext';
 
 interface LogEntry {
   ruleId: string;
@@ -41,6 +42,8 @@ function timeAgo(iso: string): string {
 }
 
 export default function DismissalLogPanel({ allDismissals, ruleNames, onRestore, onClose }: DismissalLogPanelProps) {
+  // Single-tenant view is its own product: dismissals carry no tenant scope there.
+  const { single } = useWorkspace();
   const [search, setSearch] = useState('');
   const [filterActive, setFilterActive] = useState<'all' | 'active' | 'restored'>('all');
 
@@ -172,6 +175,7 @@ export default function DismissalLogPanel({ allDismissals, ruleNames, onRestore,
                       </span>
                     </div>
 
+                    {!single && (
                     <div className="flex items-center gap-2 text-[11px] text-[#6b828c]">
                       {entry.scope === 'global' ? (
                         <>
@@ -187,6 +191,7 @@ export default function DismissalLogPanel({ allDismissals, ruleNames, onRestore,
                         </>
                       )}
                     </div>
+                    )}
 
                     {entry.restoredBy && entry.restoredAt && (
                       <div className="flex items-center gap-2 text-[11px] text-[#6b828c]">

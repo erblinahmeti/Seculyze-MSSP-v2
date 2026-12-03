@@ -5,6 +5,8 @@ import { meansAll } from './MultiSelect';
 import { TENANTS } from './tenants';
 import { usePlaybookInstalls, type MissingPlaybook } from './playbookInstalls';
 import { ReviewPlaybooks } from './PlaybookInstall';
+import { problemSummary } from './PlaybookProblem';
+import { useWorkspace } from './WorkspaceContext';
 
 // ─── Review before turning on ────────────────────────────────────────────────
 //
@@ -53,9 +55,12 @@ const LABEL = 'text-[10px] font-medium uppercase tracking-wide text-[#87999f]';
 
 export default function FlowReview({ flow, alreadyLive, confirmLabel, onConfirm, onClose }: Props) {
   const b = backtest(flow);
+  // One tenant's own view: no other customers exist, so nothing here counts
+  // or names them.
+  const own = useWorkspace().single;
   const { missingFor } = usePlaybookInstalls();
   const missing = missingFor(flow);
-  const playbookBlockers = missing.length ? [missingBlocker(missing)] : [];
+  const playbookBlockers = missingBlockers(missing, own);
   const blocked = b.blockers.length > 0 || playbookBlockers.length > 0;
   const approver = flow.conditions.find(c => c.id === 'approval' && c.value)?.value;
 
@@ -86,7 +91,7 @@ export default function FlowReview({ flow, alreadyLive, confirmLabel, onConfirm,
         <div className="min-h-0 overflow-y-auto px-6 py-5 space-y-6">
 
           {/* ── 1. the answer ───────────────────────────────────────────── */}
-          <Verdict b={b} approver={approver} extraBlockers={playbookBlockers} />
+          <Verdict b={b} approver={approver} extraBlockers={playbookBlockers} own={own} />
 
           <ReviewPlaybooks flow={flow} label={LABEL} />
 
@@ -94,9 +99,9 @@ export default function FlowReview({ flow, alreadyLive, confirmLabel, onConfirm,
           {b.matched > 0 && (
             <section>
               <p className={`${LABEL} mb-2`}>Last 30 days, if it had been on</p>
-              <div className="grid grid-cols-3 border border-[var(--stroke)] rounded-[8px] divide-x divide-[var(--stroke)]">
+              <div className={`grid ${own ? 'grid-cols-2' : 'grid-cols-3'} border border-[var(--stroke)] rounded-[8px] divide-x divide-[var(--stroke)]`}>
                 <Stat value={b.matched.toLocaleString()} label={b.isScheduled ? 'runs' : 'alerts matched'} />
-                <Stat value={String(b.tenants)} label={b.tenants === 1 ? 'customer' : 'customers'} />
+                {!own && <Stat value={String(b.tenants)} label={b.tenants === 1 ? 'customer' : 'customers'} />}
                 <Stat value={b.perDay < 1 ? '<1' : String(Math.round(b.perDay))} label="per day" />
               </div>
 
@@ -122,8 +127,12 @@ export default function FlowReview({ flow, alreadyLive, confirmLabel, onConfirm,
           <section>
             <p className={`${LABEL} mb-2`}>{alreadyLive ? 'What it will do from now on' : 'What you are turning on'}</p>
             <dl className="grid grid-cols-[56px_1fr] gap-x-3 gap-y-1.5 text-sm">
-              <dt className="text-[#87999f]">For</dt>
-              <dd className={forOf(flow) ? 'text-[#092E3F]' : 'text-[#87999f]'}>{forOf(flow) ?? 'No customers chosen'}</dd>
+              {!own && (
+                <>
+                  <dt className="text-[#87999f]">For</dt>
+                  <dd className={forOf(flow) ? 'text-[#092E3F]' : 'text-[#87999f]'}>{forOf(flow) ?? 'No customers chosen'}</dd>
+                </>
+              )}
               <dt className="text-[#87999f]">When</dt>
               <dd className="text-[#092E3F]">{whenOf(flow)}</dd>
               <dt className="text-[#87999f]">If</dt>
@@ -182,7 +191,8 @@ export default function FlowReview({ flow, alreadyLive, confirmLabel, onConfirm,
 // Blocked beats risky beats fine; only the winner is shown, so the dialog
 // never asks someone to weigh three notes against each other.
 
-function Verdict({ b, approver, extraBlockers = [] }: { b: Backtest; approver?: string; extraBlockers?: string[] }) {
+function Verdict({ b, approver, extraBlockers = [], own = false }: { b: Backtest; approver?: string; extraBlockers?: string[]; own?: boolean }) {
+  const sys = own ? 'your systems' : 'customer systems';
   const changes = b.actions.some(a => a.changesCustomerSystems);
   const loud = !b.isScheduled && b.matched > 600;
   const blockers = [...b.blockers, ...extraBlockers];
@@ -200,7 +210,7 @@ function Verdict({ b, approver, extraBlockers = [] }: { b: Backtest; approver?: 
   if (b.unheldChanges > 0) {
     return (
       <Banner tone="warn" icon={AlertTriangle}
-        title={`${b.unheldChanges.toLocaleString()} changes to customer systems with no approval`}>
+        title={`${b.unheldChanges.toLocaleString()} changes to ${sys} with no approval`}>
         Nobody would have checked these first. Switch on Human in the loop if a person should.
       </Banner>
     );
@@ -208,9 +218,9 @@ function Verdict({ b, approver, extraBlockers = [] }: { b: Backtest; approver?: 
 
   const title = changes
     ? `Every change waits for ${approver ? approver.charAt(0).toLowerCase() + approver.slice(1) : 'approval'}`
-    : 'Nothing changes in customer systems';
+    : `Nothing changes in ${sys}`;
   const body = changes
-    ? 'Nothing in a customer environment changes until someone approves it.'
+    ? `Nothing in ${own ? 'your' : 'a customer'} environment changes until someone approves it.`
     : 'Everything it does stays inside Seculyze and Sentinel.';
 
   return (
@@ -263,14 +273,38 @@ function Tag({ icon: Icon, warn, children }: { icon: React.ElementType; warn?: b
 }
 
 /** What is missing, and the two ways out of it. */
-function missingBlocker(missing: MissingPlaybook[]): string {
-  const who = new Set(missing.flatMap(m => m.tenants)).size;
-  const one = missing.length === 1 ? missing[0] : null;
-  const what = one
-    ? `${one.action ? ACTION_BY_ID[one.action].name : one.playbook} isn't ${one.action ? 'set up' : 'installed'}`
-    : `${missing.length} actions aren't set up`;
-  const fix = missing.some(m => m.action) ? 'Install Seculyze’s playbook or map one of theirs below' : `Install ${one ? 'it' : 'them'} below`;
-  return `${what} for ${who} of the chosen customers. ${fix}, or take ${who === 1 ? 'that customer' : 'those customers'} out of Customers.`;
+/**
+ * One line for the actions that aren't set up, one for the ones set up but
+ * whose playbook can't run — the two are fixed differently.
+ */
+function missingBlockers(all: MissingPlaybook[], own = false): string[] {
+  const out: string[] = [];
+  const nameOf = (m: MissingPlaybook) => (m.action ? ACTION_BY_ID[m.action].name : m.playbook);
+
+  const missing = all.filter(m => m.tenants.length);
+  if (missing.length) {
+    const who = new Set(missing.flatMap(m => m.tenants)).size;
+    const one = missing.length === 1 ? missing[0] : null;
+    const what = one
+      ? `${nameOf(one)} isn't ${one.action ? 'set up' : 'installed'}`
+      : `${missing.length} actions aren't set up`;
+    if (own) out.push(`${what} yet. ${missing.some(m => m.action) ? 'Install Seculyze’s playbook or map one of yours below' : `Install ${one ? 'it' : 'them'} below`}.`);
+    else {
+      const fix = missing.some(m => m.action) ? 'Install Seculyze’s playbook or map one of theirs below' : `Install ${one ? 'it' : 'them'} below`;
+      out.push(`${what} for ${who} of the chosen customers. ${fix}, or take ${who === 1 ? 'that customer' : 'those customers'} out of Customers.`);
+    }
+  }
+
+  const broken = all.filter(m => m.broken.length);
+  if (broken.length) {
+    const who = new Set(broken.flatMap(m => m.broken.map(b => b.tenant))).size;
+    const one = broken.length === 1 ? broken[0] : null;
+    const what = one ? `${nameOf(one)}’s playbook can't run` : `${broken.length} actions’ playbooks can't run`;
+    const why = problemSummary(broken.flatMap(m => m.broken.map(b => b.problem)));
+    if (own) out.push(`${what} — ${why}. Fix ${one ? 'it' : 'them'} in your Sentinel, then check again below.`);
+    else out.push(`${what} for ${who} of the chosen customers — ${why}. Fix ${one ? 'it' : 'them'} in ${who === 1 ? 'the customer’s' : 'each customer’s'} Sentinel, or take ${who === 1 ? 'that customer' : 'those customers'} out of Customers.`);
+  }
+  return out;
 }
 
 // ─── the rule, in the builder's three parts ──────────────────────────────────

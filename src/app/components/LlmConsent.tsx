@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner@2.0.3';
-import { ExternalLink, Lock, ChevronDown, ChevronRight } from 'lucide-react';
+import { ExternalLink, Lock, ChevronDown, ChevronRight, Info } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import Switch from './Switch';
 import Pagination from './Pagination';
 import { TABLE_SHELL, GRID_SCROLL, GRID_HEAD, GRID_ROW, GRID_BODY } from './tableStyles';
@@ -83,7 +84,37 @@ export default function LlmConsentSection({ log, setLog, role, setRole }: {
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-gray-100">
-        <h2 className="text-sm font-semibold text-[#092E3F]">LLM data processing</h2>
+        {/* What gets sent and where sits behind the info icon — it is read
+            once, and as a paragraph it pushed the switches down the page. */}
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-sm font-semibold text-[#092E3F]">LLM data processing</h2>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                aria-label="What LLM data processing sends, and where"
+                className="w-5 h-5 flex items-center justify-center rounded-[4px] text-[#87999f] hover:text-[#092E3F] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2A96A8]/40"
+              >
+                <Info className="w-4 h-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" align="start" sideOffset={6} className="max-w-[380px] px-3.5 py-3 text-left text-xs leading-5">
+              <p>
+                To triage alerts, recommend responses and run automated responses, Seculyze&rsquo;s AI features — the
+                Agentic SOC triage and response agents, and the agent steps in Automated Response flows — send a
+                tenant&rsquo;s <span className="font-semibold">alert, incident and entity data</span> to {PROVIDER.name}{' '}
+                ({PROVIDER.region}). On by default.
+              </p>
+              <a
+                href={PROVIDER.termsUrl}
+                onClick={e => e.preventDefault()}
+                className="inline-flex items-center gap-1 mt-2 font-medium text-[#7fd0dc] hover:text-white underline underline-offset-2"
+              >
+                Read the full terms
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </TooltipContent>
+          </Tooltip>
+        </div>
         {/* Prototype only — lets a session see the read-only view without a second login. */}
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-[#092E3F]/45">Preview as</span>
@@ -93,21 +124,6 @@ export default function LlmConsentSection({ log, setLog, role, setRole }: {
           </div>
         </div>
       </div>
-
-      <p className="max-w-[820px] text-sm leading-6 text-[#092E3F]/75">
-        To triage alerts, recommend responses and run automated responses, Seculyze&rsquo;s AI features — the
-        Agentic SOC triage and response agents, and the agent steps in Automated Response flows — send a
-        tenant&rsquo;s <span className="font-semibold text-[#092E3F]">alert, incident and entity data</span> to{' '}
-        {PROVIDER.name} ({PROVIDER.region}). On by default.
-      </p>
-      <a
-        href={PROVIDER.termsUrl}
-        onClick={e => e.preventDefault()}
-        className="inline-flex items-center gap-1.5 mt-1 mb-4 text-sm text-[#2A96A8] hover:text-[#1e7d8f] underline underline-offset-2"
-      >
-        Read the full terms
-        <ExternalLink className="w-3.5 h-3.5" />
-      </a>
 
       {!isAdmin && (
         <p className="flex items-center gap-2 mb-3 text-xs text-[#6b828c]">

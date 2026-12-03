@@ -6,6 +6,7 @@ import {
   User, Monitor, Globe, Mail, FileWarning, Network, Building2, Workflow,
 } from 'lucide-react';
 import SidePanel from './SidePanel';
+import { useWorkspace } from './WorkspaceContext';
 import { StepIoBody } from './RunStepPanel';
 import { Calendar } from './ui/calendar';
 import {
@@ -169,13 +170,15 @@ const stamp = (iso: string) =>
 
 function EntityChip({ e }: { e: Entity }) {
   const Icon = ENTITY_ICON[e.kind];
+  // The single-tenant app has no tenants to name: a run on the workspace is "Your workspace".
+  const own = useWorkspace().single;
   return (
     <span
       title={ENTITY_LABEL[e.kind]}
       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[8px] text-[10px] font-medium bg-[#eef1f3] text-[#5c707a] max-w-[200px]"
     >
       <Icon className="w-2.5 h-2.5 shrink-0" />
-      <span className="truncate">{e.value}</span>
+      <span className="truncate">{own && e.kind === 'tenant' ? 'Your workspace' : e.value}</span>
     </span>
   );
 }
@@ -296,6 +299,10 @@ interface Props {
 }
 
 export default function AuditLogDrawer({ open, onClose, flowName, onOpenFullAudit }: Props) {
+  // In one tenant's workspace the log is that tenant's runs: no tenant
+  // picker, and no tenant name on every run.
+  const { single, tenant: here } = useWorkspace();
+  const mine = single && here ? here : null;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [tenant, setTenant] = useState<string>(ANY);
@@ -325,12 +332,14 @@ export default function AuditLogDrawer({ open, onClose, flowName, onOpenFullAudi
   // Escape belongs to SidePanel, which only honours it while the panel is a
   // modal. Keeping a copy here closed a pinned panel that was meant to stay.
 
+  const tenantLog = useMemo(() => (mine ? AUDIT_LOG.filter(e => e.tenant === mine) : AUDIT_LOG), [mine]);
+
   const scoped = useMemo(
-    () => (flowName ? AUDIT_LOG.filter(e => e.flowName === flowName) : AUDIT_LOG),
-    [flowName]);
+    () => (flowName ? tenantLog.filter(e => e.flowName === flowName) : tenantLog),
+    [flowName, tenantLog]);
 
   /** Every flow that has actually done something, busiest first. */
-  const flowOptions = useMemo(() => (flowName ? [] : tally(AUDIT_LOG, e => e.flowName)), [flowName]);
+  const flowOptions = useMemo(() => (flowName ? [] : tally(tenantLog, e => e.flowName)), [flowName, tenantLog]);
 
   /**
    * Only what this log actually contains. Offering all sixty tenants and all
@@ -465,14 +474,16 @@ export default function AuditLogDrawer({ open, onClose, flowName, onOpenFullAudi
                 onPick={v => { setFlowPick(v); setLimit(20); }}
               />
             )}
-            <Picker
-              icon={Building2}
-              label="tenant"
-              value={tenant}
-              options={tenantOptions}
-              searchable={tenantOptions.length > 8}
-              onPick={v => { setTenant(v); setLimit(20); }}
-            />
+            {!mine && (
+              <Picker
+                icon={Building2}
+                label="tenant"
+                value={tenant}
+                options={tenantOptions}
+                searchable={tenantOptions.length > 8}
+                onPick={v => { setTenant(v); setLimit(20); }}
+              />
+            )}
             <Picker
               icon={Zap}
               label="action"
@@ -524,6 +535,7 @@ export default function AuditLogDrawer({ open, onClose, flowName, onOpenFullAudi
                 return (
                   <section key={g.run.id} className="border-b border-[var(--stroke)]">
                     <RunHeader
+                      showTenant={!mine}
                       run={g.run}
                       shown={g.steps.length}
                       total={g.total}
@@ -570,7 +582,8 @@ export default function AuditLogDrawer({ open, onClose, flowName, onOpenFullAudi
  * ended. The flow, trigger and customer used to repeat on every action; they
  * belong to the run, so they are said once, here. The time leads the row.
  */
-function RunHeader({ run, shown, total, showFlow, open, onToggle }: {
+function RunHeader({ run, shown, total, showFlow, showTenant = true, open, onToggle }: {
+  showTenant?: boolean;
   run: FlowRun; shown: number; total: number; showFlow: boolean; open: boolean; onToggle: () => void;
 }) {
   const st = RUN_STATUS[run.outcome];
@@ -592,8 +605,8 @@ function RunHeader({ run, shown, total, showFlow, open, onToggle }: {
         <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${st.tint}`} />
         <div className="flex-1 min-w-0">
           <div className="flex items-baseline gap-2 flex-wrap">
-            <span className="text-sm font-semibold text-[#092E3F]">{run.tenant}</span>
-            <span className="text-xs text-[#6b828c]">{run.id}</span>
+            {showTenant && <span className="text-sm font-semibold text-[#092E3F]">{run.tenant}</span>}
+            <span className={showTenant ? 'text-xs text-[#6b828c]' : 'text-sm font-semibold text-[#092E3F]'}>{run.id}</span>
             <span className={`px-1.5 py-0.5 rounded-[8px] text-[9px] font-semibold uppercase tracking-wide ${st.chip}`}>
               {OUTCOME_LABEL[run.outcome]}
             </span>
@@ -617,6 +630,7 @@ function RunHeader({ run, shown, total, showFlow, open, onToggle }: {
 function Entry({ e, open, onOpen }: {
   e: AuditEntry; open: boolean; onOpen: () => void;
 }) {
+  const own = useWorkspace().single;
   const { icon: Icon, tint } = STATUS_ICON[e.outcome];
   const AuthorIcon = e.authorKind === 'analyst' ? UserCheck : Bot;
 
@@ -652,10 +666,10 @@ function Entry({ e, open, onOpen }: {
             </span>
             {e.changedCustomerSystems && (
               <span
-                title="This action reached into the customer's environment"
+                title={own ? 'This action reached into your environment' : "This action reached into the customer's environment"}
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[8px] text-[9px] font-semibold uppercase tracking-wide bg-[#f7efdf] text-[#c07d1e]"
               >
-                <ShieldCheck className="w-2.5 h-2.5" />customer systems
+                <ShieldCheck className="w-2.5 h-2.5" />{own ? 'your systems' : 'customer systems'}
               </span>
             )}
           </div>

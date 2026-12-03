@@ -239,9 +239,12 @@ function buildRuns(): FlowRun[] {
   const now = new Date(AUDIT_NOW).getTime();
   const runs: FlowRun[] = [];
 
-  for (let i = 0; i < 64; i++) {
+  for (let i = 0; i < 96; i++) {
     const t = TEMPLATES[Math.floor(rand() * TEMPLATES.length)];
-    const tenant = pick(TENANTS);
+    // Most runs land on the first nine customers — the ones every demo opens
+    // in single-tenant view — so one tenant's log has a realistic month in it,
+    // while the rest of the book still shows up across all clients.
+    const tenant = rand() < 0.7 ? TENANTS[Math.floor(rand() * 9)] : pick(TENANTS);
     const domainSuffix = tenant.toLowerCase().replace(/\s/g, '') + '.com';
 
     const made: Record<EntityKind, Entity | undefined> = {

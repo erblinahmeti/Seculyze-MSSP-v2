@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useWorkspace } from './WorkspaceContext';
 import imgSeculyzeLogo from 'figma:asset/f059048282c6434b0ecb2f73ac4a8d51c0755afb.png';
 import imgAvatarPlaceholder from 'figma:asset/4d26c05510cc56873f23d8c51c85578f89b6402d.png';
 import { 
@@ -20,7 +21,9 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
-  Workflow
+  Workflow,
+  BookOpen,
+  ListTodo
 } from 'lucide-react';
 
 type MenuItem = {
@@ -116,6 +119,7 @@ function SectionTitle({ title, isCollapsed }: { title?: string; isCollapsed: boo
 
 export default function Sidebar({ activeItem, onNavigate }: SidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const { single } = useWorkspace();
 
   const menuSections: MenuSection[] = [
     {
@@ -138,6 +142,9 @@ export default function Sidebar({ activeItem, onNavigate }: SidebarProps) {
       items: [
         { id: 'calibrate-overview', label: 'Calibrate Overview', icon: Gauge },
         { id: 'alert-rules', label: 'Alert Rules', icon: Volume2 },
+        // One workspace's sources only — across the book it is a column on
+        // Calibrate Overview, whose row menu opens this for that tenant.
+        { id: 'log-sources', label: 'Log Sources', icon: Database, hidden: !single },
         { id: 'noise-reduction', label: 'Noise Reduction', icon: Volume2 },
         { id: 'configurations', label: 'Configurations', icon: SlidersHorizontal },
       ],
@@ -153,9 +160,10 @@ export default function Sidebar({ activeItem, onNavigate }: SidebarProps) {
     },
     {
       title: 'Clients',
+      // MSSP only. The single-tenant app is one company with no clients.
       items: [
-        { id: 'client-registry', label: 'Client Registry', icon: Users },
-        { id: 'onboard-client', label: 'Onboard Client', icon: UserPlus },
+        { id: 'client-registry', label: 'Client Registry', icon: Users, hidden: single },
+        { id: 'onboard-client', label: 'Onboard Client', icon: UserPlus, hidden: single },
       ],
     },
     {
@@ -166,8 +174,17 @@ export default function Sidebar({ activeItem, onNavigate }: SidebarProps) {
         { id: 'response-flows', label: 'Response Flows', icon: Workflow, hidden: true },
         { id: 'response-flows-c', label: 'Automated Response Flow', icon: Workflow },
         { id: 'response-flows-lofi', label: 'Response Flows (Lo-fi)', icon: Workflow, hidden: true },
+        { id: 'playbooks', label: 'Playbook Mapping', icon: BookOpen },
         { id: 'automation-audit', label: 'Automation Audit', icon: ScrollText },
         { id: 'automated-reporting', label: 'Automated Reporting', icon: FileText },
+      ],
+    },
+    {
+      // Not part of the product: what each version holds back, and the
+      // switches that show the next version in this prototype.
+      title: 'Prototype',
+      items: [
+        { id: 'backlog', label: 'Backlog', icon: ListTodo },
       ],
     },
   ];

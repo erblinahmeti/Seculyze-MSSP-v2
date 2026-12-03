@@ -2,14 +2,16 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { toast } from 'sonner@2.0.3';
 import IncidentDetail from './IncidentDetail';
 import IncidentTriageSidebarV2 from './IncidentTriageSidebarV2';
-import { requestPlaybooks, usePlaybookInstalls, TABLE_ACTION } from './playbookInstalls';
+import { playbookUrl, requestPlaybooks, usePlaybookInstalls, TABLE_ACTION } from './playbookInstalls';
+import { PROBLEM_LABEL } from './PlaybookProblem';
+import { useV2 } from './features';
 import FirstRunPlaybook, { type FirstRunItem } from './FirstRunPlaybook';
 import type { ActionId } from './flowRegister';
 import { toPanelIncident } from './mainIncidentPanel';
 import { contain, ticket, type DecisionAction } from './triageRedesignData';
 import MultiIncidentAnalysisSidebar from './MultiIncidentAnalysisSidebar';
 import IncidentMetricCards from './IncidentMetricCards';
-import { useWorkspace } from './WorkspaceContext';
+import { useWorkspace, useScoped } from './WorkspaceContext';
 import Switch from './Switch';
 import { ATTENTION_BADGE } from './attention';
 import { STATUS_DOT } from './status';
@@ -1024,7 +1026,11 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
   const [resizing, setResizing] = useState<string | null>(null);
   const [sortColumn, setSortColumn] = useState<string | null>(null);
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
-  const [incidents, setIncidents] = useState<Incident[]>(mockIncidents);
+  const [allIncidents, setIncidents] = useState<Incident[]>(mockIncidents);
+  // In one tenant's workspace the table is that tenant's incidents only. The
+  // Client column already hides there, so without this the rows would be
+  // every customer's with nothing saying whose.
+  const incidents = useScoped(allIncidents, i => i.client.name);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(ITEMS_PER_PAGE);
   const [isColumnsDropdownOpen, setIsColumnsDropdownOpen] = useState(false);
@@ -1055,7 +1061,9 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
     handling: [] as ('Automated' | 'Manual')[]
   });
   // Clients filter narrows anything only when at least one client is unticked.
-  const clientFilterActive = selectedFilters.clients.length !== ALL_CLIENTS.length;
+  // The Clients filter is an all-clients tool; in one tenant's workspace a
+  // choice left over from the all-clients view must not narrow anything.
+  const clientFilterActive = !workspace.single && selectedFilters.clients.length !== ALL_CLIENTS.length;
   const [selectedIncidents, setSelectedIncidents] = useState<string[]>([]);
   const [selectedIncidentDetail, setSelectedIncidentDetail] = useState<Incident | null>(null);
   // Per-incident Resolve lifecycle (see RunPhase). True positives arrive
@@ -1187,9 +1195,14 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
 
   // ── First run of a containment action for a customer ──
   // One click on "Isolate device" runs a playbook in the customer's own
-  // environment. Until someone has confirmed which playbook that is for this
-  // customer, the click stops once at FirstRunPlaybook; after that it runs.
-  const { isConfirmed } = usePlaybookInstalls();
+  // environment. In v2, until someone has confirmed which playbook that is for
+  // this customer, the click stops once at FirstRunPlaybook; after that it runs.
+  //
+  // v1 has no pop-up: the click runs whatever the customer's mapping says. An
+  // action with no playbook set up can't run, so it says so and links to
+  // Playbook Mapping instead. The pop-up is v2 (features.ts).
+  const { isConfirmed, statusOf, problemFor, markOpened } = usePlaybookInstalls();
+  const v2 = useV2();
   const [firstRun, setFirstRun] = useState<{
     client: string; items: FirstRunItem[]; label: string; then: () => void;
   } | null>(null);
@@ -1198,10 +1211,48 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
       .filter(a => TABLE_ACTION[a.id] && !isConfirmed(incident.client.name, TABLE_ACTION[a.id]))
       .map(a => ({ action: TABLE_ACTION[a.id], label: a.label, target: a.target }));
   const openPlaybooks = onNavigate
-    ? (action: ActionId) => { setFirstRun(null); requestPlaybooks(action); onNavigate('response-flows-c'); }
+    ? (action: ActionId) => { setFirstRun(null); requestPlaybooks(action); onNavigate('playbooks'); }
     : undefined;
 
+  /** v1: the first action in the list with no playbook set up, told about instead of run. */
+  const blockedByMapping = (incident: Incident, acts: ResolveAction[]) => {
+    const a = acts.find(x => TABLE_ACTION[x.id] && statusOf(incident.client.name, TABLE_ACTION[x.id]).kind === 'none');
+    if (!a) return false;
+    toast.error(`${a.label} isn’t set up${workspace.single ? '' : ` for ${incident.client.name}`} yet`, {
+      description: 'Choose the playbook it should run on Playbook Mapping.',
+      ...(openPlaybooks ? { action: { label: 'Set up', onClick: () => openPlaybooks(TABLE_ACTION[a.id]) } } : {}),
+    });
+    return true;
+  };
+
+  /**
+   * Both versions: the first action whose playbook is set up but can't run —
+   * missing permissions, an invalid connection, turned off. Running it would
+   * report success and change nothing, so it says so and links to the
+   * playbook in Sentinel, where it has to be fixed.
+   */
+  const blockedByProblem = (incident: Incident, acts: ResolveAction[]) => {
+    const client = incident.client.name;
+    const a = acts.find(x => TABLE_ACTION[x.id] && problemFor(client, TABLE_ACTION[x.id]));
+    if (!a) return false;
+    const action = TABLE_ACTION[a.id];
+    const r = statusOf(client, action) as { playbook: string };
+    toast.error(`${a.label} can’t run${workspace.single ? '' : ` for ${client}`}`, {
+      description: `${PROBLEM_LABEL[problemFor(client, action)!]}: ${r.playbook} does nothing until it’s fixed in ${workspace.single ? 'your' : `${client}’s`} Sentinel.`,
+      action: {
+        label: 'Open in Sentinel',
+        onClick: () => { markOpened(client, r.playbook); window.open(playbookUrl(client, r.playbook), '_blank', 'noreferrer'); },
+      },
+    });
+    return true;
+  };
+
   const runAction = (incident: Incident, action: ResolveAction) => {
+    if (blockedByProblem(incident, [action])) return;
+    if (!v2.playbookOnIncident) {
+      if (!blockedByMapping(incident, [action])) runActionNow(incident, action);
+      return;
+    }
     const items = unconfirmed(incident, [action]);
     if (!items.length) return runActionNow(incident, action);
     setFirstRun({
@@ -1213,6 +1264,11 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
   const runAllActions = (incident: Incident) => {
     const cur = getRun(incident.id);
     const queue = getResolveActions(incident).filter(a => !a.manualOnly && !cur.done.includes(a.id));
+    if (blockedByProblem(incident, queue)) return;
+    if (!v2.playbookOnIncident) {
+      if (!blockedByMapping(incident, queue)) runAllActionsNow(incident);
+      return;
+    }
     const items = unconfirmed(incident, queue);
     if (!items.length) return runAllActionsNow(incident);
     setFirstRun({
@@ -1485,7 +1541,9 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
       setSortDirection('asc');
     }
 
-    const sortedIncidents = [...incidents].sort((a, b) => {
+    // The full list, not the tenant's slice — setting the slice back would drop
+    // every other tenant's incidents.
+    const sortedIncidents = [...allIncidents].sort((a, b) => {
       if (column === 'client') {
         return sortDirection === 'asc'
           ? a.client.name.localeCompare(b.client.name)
@@ -1969,6 +2027,15 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
     setNotificationMethod('email');
   };
 
+  // Who the selected incidents belong to — a selection in the all-clients view
+  // can span customers, and the modal has to say who is being written to.
+  const notifyCustomers = useMemo(() => {
+    const by = new Map<string, number>();
+    allIncidents.filter(i => selectedIncidents.includes(i.id))
+      .forEach(i => by.set(i.client.name, (by.get(i.client.name) ?? 0) + 1));
+    return [...by.entries()];
+  }, [allIncidents, selectedIncidents]);
+
   const handleNotifyCustomer = () => {
     if (!notificationMessage.trim()) return;
     
@@ -2321,8 +2388,8 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                       <p className="text-xs uppercase tracking-wider text-[#092E3F]/50">Advanced Filters</p>
                     </div>
 
-                    {/* Clients Filter */}
-                    <div className="border-b border-gray-100">
+                    {/* Clients Filter — all clients only */}
+                    {!workspace.single && <div className="border-b border-gray-100">
                       <button
                         className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
                         onClick={() => toggleFilterSection('clients')}
@@ -2376,7 +2443,7 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                           ))}
                         </div>
                       )}
-                    </div>
+                    </div>}
 
                     {/* Status Filter */}
                     <div className="border-b border-gray-100">
@@ -2691,7 +2758,7 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                     <div className="px-4 py-2 border-b border-gray-100">
                       <p className="text-xs uppercase tracking-wider text-[#092E3F]/50">Toggle Columns</p>
                     </div>
-                    {columnOptions.map((column) => (
+                    {columnOptions.filter(c => !(workspace.single && c.key === 'client')).map((column) => (
                       <label
                         key={column.key}
                         className="w-full px-4 py-2.5 text-left text-sm text-[#092E3F] hover:bg-gray-50 transition-colors flex items-center gap-3 cursor-pointer"
@@ -3209,9 +3276,13 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                           <Inbox className="w-8 h-8 text-[#2A96A8]/40" />
                         </div>
                         <div className="max-w-md">
-                          <h3 className="text-[#092E3F] mb-2">No incidents found</h3>
+                          <h3 className="text-[#092E3F] mb-2">
+                            {workspace.single && incidents.length === 0 ? 'No incidents yet' : 'No incidents found'}
+                          </h3>
                           <p className="text-sm text-[#092E3F]/60 mb-4">
-                            We couldn't find any incidents matching your search criteria. Try adjusting your filters or search terms.
+                            {workspace.single && incidents.length === 0
+                              ? 'Nothing has come in from your Sentinel in this period.'
+                              : 'We couldn’t find any incidents matching your search criteria. Try adjusting your filters or search terms.'}
                           </p>
                           {(searchQuery || clientFilterActive || selectedFilters.status.length > 0 || selectedFilters.severity.length > 0 || selectedFilters.owner.length > 0 || selectedFilters.attention.length > 0) && (
                             <button
@@ -3953,6 +4024,8 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                         Change Status
                       </button>
 
+                      {/* MSSP only — the single-tenant app has no customer to notify. */}
+                      {!workspace.single && (
                       <button
                         className="flex items-center gap-2 px-4 py-2 bg-white border border-[var(--stroke)] text-[#092E3F] rounded-[8px] hover:border-[#2A96A8] hover:text-[#2A96A8] transition-all text-sm"
                         onClick={() => setActiveQuickAction('notify')}
@@ -3960,6 +4033,7 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                         <Bell className="w-4 h-4" />
                         Notify Customer
                       </button>
+                      )}
 
                       <button
                         className="flex items-center gap-2 px-4 py-2 bg-white border border-[var(--stroke)] text-[#092E3F] rounded-[8px] hover:border-[#2A96A8] hover:text-[#2A96A8] transition-all text-sm"
@@ -4101,7 +4175,7 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                         <div className="flex-1 min-w-0">
                           <p className="text-sm text-[#092E3F] truncate" title={incident.type}>{incident.type}</p>
                           <p className="text-xs text-[#092E3F]/50 truncate">
-                            #{incident.incidentNumber} · {incident.client.name} · {formatDateTime(incident.created)}
+                            #{incident.incidentNumber}{workspace.single ? '' : ` · ${incident.client.name}`} · {formatDateTime(incident.created)}
                             {others.length > 0 && (
                               <span className="text-[#092E3F]/70"> · Also {others.join(', ')}</span>
                             )}
@@ -4212,7 +4286,7 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
               <div className="bg-white rounded-[8px] shadow-2xl w-full max-w-2xl animate-in zoom-in-95 duration-200">
                 <div className="border-b border-[var(--stroke)] px-6 py-4">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-lg text-[#092E3F]">Notify Customer</h3>
+                    <h3 className="text-lg text-[#092E3F]">{notifyCustomers.length > 1 ? 'Notify Customers' : 'Notify Customer'}</h3>
                     <button 
                       onClick={closeNotifyModal}
                       className="p-1 rounded-[8px] hover:bg-gray-100 transition-colors"
@@ -4222,7 +4296,13 @@ export default function Incidents({ variant = 'stacked', onNavigate }: {
                   </div>
                   <p className="text-sm text-[#092E3F]/60 mt-1">
                     Send notification for {selectedIncidents.length} incident{selectedIncidents.length !== 1 ? 's' : ''}
+                    {' to '}{notifyCustomers.map(([c, n], i) => (
+                      <span key={c}>{i > 0 && (i === notifyCustomers.length - 1 ? ' and ' : ', ')}<span className="text-[#092E3F]">{c}</span>{notifyCustomers.length > 1 && ` (${n})`}</span>
+                    ))}
                   </p>
+                  {notifyCustomers.length > 1 && (
+                    <p className="text-xs text-[#092E3F]/50 mt-1">Each customer is sent only their own incidents.</p>
+                  )}
                 </div>
                 <div className="px-6 py-4 space-y-4">
                   {/* Notification Method Selection */}

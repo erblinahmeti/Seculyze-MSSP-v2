@@ -31,7 +31,7 @@ import { TENANTS } from './tenants';
 //   theirs  — mapped to one of the customer's own playbooks
 //   none    — not set up; an automation using it cannot be turned on
 //
-// A mapping is per customer and per action, set once on the Playbooks tab,
+// A mapping is per customer and per action, set once on the Playbook Mapping page,
 // and every automation uses it. Run Sentinel playbook names one playbook
 // outright, so it is install-only — there is nothing to map it to.
 //
@@ -118,6 +118,22 @@ export function theirPlaybooksOf(tenant: string): string[] {
 }
 
 /**
+ * Where a playbook can be looked at in full — its trigger, steps, connections
+ * and run history. A Sentinel playbook is a Logic App in the customer's Azure
+ * subscription, and that is where its configuration lives, whether the
+ * customer works in Sentinel in the Azure portal or in the Defender (XDR)
+ * portal. Mock: a stable subscription per customer, the resource group
+ * Seculyze onboarding creates, and the playbook's name.
+ */
+export function playbookUrl(tenant: string, playbook: string): string {
+  const h = hash(`${tenant}:sub`).toString(16).padStart(8, '0').slice(0, 8);
+  const sub = `${h}-${h.slice(0, 4)}-4${h.slice(1, 4)}-a${h.slice(4, 7)}-${h}${h.slice(0, 4)}`;
+  return `https://portal.azure.com/#@${slug(tenant).toLowerCase()}.onmicrosoft.com/resource/subscriptions/${sub}`
+    + `/resourceGroups/rg-sentinel-${slug(tenant).toLowerCase()}/providers/Microsoft.Logic/workflows/`
+    + `${encodeURIComponent(playbook)}/logicApp`;
+}
+
+/**
  * Where a customer missing ours already pointed the action at their own — the
  * starting state, so the page opens with all three kinds in it. About half of
  * the customers without ours have one mapped; the rest are not set up.
@@ -129,16 +145,16 @@ function initialTheirs(tenant: string, action: ActionId): string | null {
   return theirs.find(n => names.some(x => n.endsWith(x))) ?? theirs[0] ?? null;
 }
 
-// ─── opening the Playbooks tab from somewhere else ───────────────────────────
+// ─── opening the Playbook Mapping page from somewhere else ──────────────────────────
 //
-// An incident links to the Playbooks table at one action. The page lives on
-// another route, so the link leaves a note here and the flows page picks it
+// An incident links to the Playbook Mapping page at one action. The page lives on
+// another route, so the link leaves a note here and the Playbook Mapping page picks it
 // up when it mounts — rather than threading a new parameter through the app's
 // router for one link.
 
 let wantedAction: ActionId | null = null;
 export function requestPlaybooks(action: ActionId) { wantedAction = action; }
-/** Read once: the action the Playbooks tab should open at, if one was asked for. */
+/** Read once: the action the Playbook Mapping page should open at, if one was asked for. */
 export function takeRequestedPlaybooks(): ActionId | null {
   const a = wantedAction;
   wantedAction = null;
@@ -156,7 +172,7 @@ const mapped = new Map<string, string>();
 /** Customers moved off their starting mapping, so it does not come back. */
 const cleared = new Set<string>();
 /**
- * Mappings a person has looked at and accepted — on the Playbooks page, in the
+ * Mappings a person has looked at and accepted — on the Playbook Mapping page, in the
  * first-run pop-up on the incidents table, or by choosing a playbook anywhere.
  * Until then an action asks which playbook it should run the first time it is
  * used for that customer. Seculyze's default and the starting mappings are
@@ -173,8 +189,97 @@ export function usePlaybookInstalls() {
   useSyncExternalStore(subscribe, () => version);
   return {
     missingFor, progressOf, install, statusOf, mapTo, switchToOurs, isPending, sameNameElsewhere, mapEach,
-    isConfirmed, confirm,
+    isConfirmed, confirm, problemOf, problemFor, isChecking, markOpened, recheck,
   };
+}
+
+// ─── playbooks that are there but can't run ─────────────────────────────────
+//
+// Installed and mapped is not the same as working. Sentinel shows three ways
+// a playbook that exists still does nothing when an automation calls it:
+//
+//   permissions — Sentinel isn't allowed to start playbooks in the resource
+//                 group: its service account (Azure Security Insights) needs
+//                 the Microsoft Sentinel Automation Contributor role there.
+//                 Defender's playbook list marks these "Missing permissions".
+//   connection  — the Logic App's API connection (Entra ID, Defender, Outlook)
+//                 is no longer authorised: the account that signed it in was
+//                 disabled, changed its password, or the consent expired.
+//   disabled    — the Logic App itself is turned off.
+//
+// None of these can be fixed from Seculyze: the playbook lives in the
+// customer's own Azure, and the fix is made there. So each one links straight
+// to the playbook, says what to change, and checks again afterwards.
+//
+// A mapping with a problem counts as set up — the choice was made — but an
+// automation using it would be on and do nothing, so it is counted on its own
+// and holds anything that would run it.
+//
+// Mock: a stable hash gives about one playbook in twelve a problem, most of
+// them permissions, as in the real Defender list. Anything Seculyze installs
+// this session starts healthy. "Check again" finds it fixed once the playbook
+// has been opened in Sentinel — standing in for fixing it there.
+
+export type Problem = 'permissions' | 'connection' | 'disabled';
+
+/** The connection each action's playbook signs in with — what has to be re-authorised. */
+const CONNECTION_OF: Partial<Record<ActionId, string>> = {
+  'revoke-session':   'Entra ID',
+  'disable-user':     'Entra ID',
+  'reset-password':   'Entra ID',
+  'isolate-device':   'Defender for Endpoint',
+  'quarantine-file':  'Defender for Endpoint',
+  'block-ip':         'Defender for Endpoint',
+  'block-domain':     'Defender for Endpoint',
+  'quarantine-email': 'Office 365',
+  'send-email':       'Office 365 Outlook',
+};
+export const connectionOf = (action: ActionId) => CONNECTION_OF[action] ?? 'API';
+
+/** Problems found fixed this session, and checks still running. */
+const healthy = new Set<string>();
+const checking = new Set<string>();
+/** Playbooks someone opened in Sentinel, so "Check again" has something to find. */
+const opened = new Set<string>();
+
+/** Why a playbook can't run, or null when it can. */
+function problemOf(tenant: string, playbook: string): Problem | null {
+  const key = `${tenant}::${playbook}`;
+  if (healthy.has(key) || installed.has(key)) return null;
+  const h = hash(`${key}::health`);
+  if (h % 12 !== 0) return null;
+  const k = (h >>> 8) % 8;
+  return k < 5 ? 'permissions' : k < 7 ? 'connection' : 'disabled';
+}
+
+/** Why an action can't run for a customer even though it is set up, or null. */
+function problemFor(tenant: string, action: ActionId): Problem | null {
+  const r = statusOf(tenant, action);
+  return r.kind === 'none' ? null : problemOf(tenant, r.playbook);
+}
+
+function isChecking(tenant: string, playbook: string) {
+  return checking.has(`${tenant}::${playbook}`);
+}
+
+function markOpened(tenant: string, playbook: string) {
+  opened.add(`${tenant}::${playbook}`);
+}
+
+/**
+ * Looks at these playbooks again, after someone fixed them in Sentinel.
+ * Resolves to how many now run and how many still can't.
+ */
+function recheck(items: { tenant: string; playbook: string }[]): Promise<{ fixed: number; still: number }> {
+  const keys = items.map(i => `${i.tenant}::${i.playbook}`).filter(k => !checking.has(k));
+  keys.forEach(k => checking.add(k));
+  emit();
+  return new Promise(resolve => setTimeout(() => {
+    let fixed = 0;
+    keys.forEach(k => { checking.delete(k); if (opened.has(k)) { healthy.add(k); fixed++; } });
+    emit();
+    resolve({ fixed, still: keys.length - fixed });
+  }, 900));
 }
 
 function hash(s: string): number {
@@ -265,11 +370,17 @@ export interface MissingPlaybook {
   playbook: string;
   /** The chosen customers it is not set up for. */
   tenants: string[];
+  /** Chosen customers where it is set up but the playbook can't run. */
+  broken: { tenant: string; playbook: string; problem: Problem }[];
   /** How many customers the automation is scoped to, for "4 of 12". */
   of: number;
 }
 
-/** Every action the automation has that is not set up for some chosen customer. */
+/**
+ * Every action the automation has that is not set up for some chosen customer,
+ * or whose playbook can't run for one. Both hold the automation: on and doing
+ * nothing for some customers is what this check exists to prevent.
+ */
 function missingFor(f: Flow): MissingPlaybook[] {
   const scope = scopedTenants(f);
   if (!scope.length) return [];
@@ -283,7 +394,15 @@ function missingFor(f: Flow): MissingPlaybook[] {
     const tenants = mappable
       ? scope.filter(t => statusOf(t, a.action).kind === 'none')
       : scope.filter(t => !isInstalled(t, playbook));
-    if (tenants.length) out.push({ action: mappable ? a.action : undefined, playbook, tenants, of: scope.length });
+    const broken = scope.flatMap(t => {
+      if (tenants.includes(t)) return [];
+      const runs = mappable ? (statusOf(t, a.action) as { playbook: string }).playbook : playbook;
+      const problem = problemOf(t, runs);
+      return problem ? [{ tenant: t, playbook: runs, problem }] : [];
+    });
+    if (tenants.length || broken.length) {
+      out.push({ action: mappable ? a.action : undefined, playbook, tenants, broken, of: scope.length });
+    }
   }
   return out;
 }

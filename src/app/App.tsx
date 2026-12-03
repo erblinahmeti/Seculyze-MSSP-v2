@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Toaster } from 'sonner@2.0.3';
 import Sidebar from './components/Sidebar';
-import { WorkspaceProvider } from './components/WorkspaceContext';
+import { WorkspaceProvider, useWorkspace } from './components/WorkspaceContext';
 import { SidePanelProvider, useReservedWidth } from './components/SidePanel';
 import Dashboard from './components/Dashboard';
 import Incidents from './components/Incidents';
@@ -10,12 +10,14 @@ import IncidentsTriageTest from './components/IncidentsTriageTest';
 import Calibrate from './components/Calibrate';
 import NoiseReduction from './components/NoiseReduction';
 import Configurations from './components/Configurations';
+import LogSources from './components/LogSources';
 import { FlowsProvider } from './components/FlowsContext';
 import AutomationAudit from './components/AutomationAudit';
 import ResponseFlowsC from './components/ResponseFlowsC';
 import AlertRules from './components/AlertRules';
 import Policies from './components/Policies';
 import Playbooks from './components/Playbooks';
+import Backlog from './components/Backlog';
 import DataCollection from './components/DataCollection';
 import IngestionBudget from './components/IngestionBudget';
 import IngestionAnomalies from './components/IngestionAnomalies';
@@ -55,6 +57,13 @@ function Console() {
   // A pinned panel is docked, not floating, so the page gives up the width
   // rather than letting it sit on top of the content.
   const reserved = useReservedWidth();
+  // Log Sources is a single-tenant page. Across the book the same question is
+  // the Log Sources column on Calibrate Overview, so switching to All tenants
+  // while on it lands there rather than on an empty page.
+  const { single } = useWorkspace();
+  useEffect(() => {
+    if (page === 'log-sources' && !single) setActivePage('calibrate-overview');
+  }, [page, single]);
 
   const renderPage = () => {
     switch (page) {
@@ -80,13 +89,19 @@ function Console() {
       case 'notifications':
         return <Notifications focus={focus} />;
       case 'calibrate-overview':
-        return <Calibrate />;
+        return <Calibrate onNavigate={setActivePage} />;
+      case 'log-sources':
+        return <LogSources onNavigate={setActivePage} />;
       case 'noise-reduction':
         return <NoiseReduction />;
       case 'configurations':
         return <Configurations onNavigate={setActivePage} />;
       case 'automation-audit':
         return <AutomationAudit />;
+      case 'playbooks':
+        return <Playbooks />;
+      case 'backlog':
+        return <Backlog onNavigate={setActivePage} />;
       case 'alert-rules':
         return <AlertRules />;
       case 'data-collection':

@@ -12,6 +12,7 @@ import FlowStatusDrawer from './FlowStatusDrawer';
 import { actionsLogged } from './flowRuns';
 import FlowReview from './FlowReview';
 import AutomationGuide from './AutomationGuide';
+import { useWorkspace } from './WorkspaceContext';
 import {
   TRIGGERS, CONDITION_BY_ID, ACTION_BY_ID,
   conditionsFor, actionsFor, allConditions, allActions, actionChangesCustomerSystems, GROUP_LABEL, makeKey, sameFlow,
@@ -114,6 +115,10 @@ interface Props {
 
 export default function FlowColumnsBuilder({ flow, onSave, onBack, onAuditLog }: Props) {
   const [name, setName] = useState(flow.name);
+  // One tenant's own view: a company with no other customers. Customers is
+  // pinned to that tenant and kept off screen — there is nobody else to pick.
+  const { single, tenant } = useWorkspace();
+  const own = single && tenant ? tenant : null;
   // On the toolbar rather than inside the status drawer: what a flow has
   // done is asked for far too often to be two clicks deep, and the count
   // is what tells you there is anything in there at all.
@@ -140,6 +145,7 @@ export default function FlowColumnsBuilder({ flow, onSave, onBack, onAuditLog }:
   // one click away; it just has to be a choice rather than a default.
   const condOf = (id: ConditionId): CondState => {
     const st = conds[id] ?? { on: false, operator: CONDITION_BY_ID[id].operators[0], value: '' };
+    if (id === 'customers' && own) return { ...st, on: true, value: own };
     return isAlwaysOn(id) ? { ...st, on: true, value: st.value || ALWAYS_ON[id]! } : st;
   };
   const actOf = (id: ActionId): ActState => acts[id] ?? { on: false, param: '' };
@@ -180,13 +186,14 @@ export default function FlowColumnsBuilder({ flow, onSave, onBack, onAuditLog }:
     actions: availableActions
       .filter(id => actOf(id).on)
       .map(id => ({ key: makeKey(), action: id, param: actOf(id).param || undefined })),
-  }), [flow, name, trigger, conds, acts, availableConditions, availableActions]);
+  }), [flow, name, trigger, conds, acts, availableConditions, availableActions, own]);
 
   // Measured against the flow with its cool-down filled in, so a saved flow
   // from before it was always on does not open looking edited.
   const dirty = !sameFlow(draft, withGuardrails(flow));
 
-  const onCount = availableConditions.filter(id => condOf(id).on).length;
+  const shownConditions = own ? availableConditions.filter(id => id !== 'customers') : availableConditions;
+  const onCount = shownConditions.filter(id => condOf(id).on).length;
   const hasDestructive = draft.actions.some(a => actionChangesCustomerSystems(a));
   const hasApproval = draft.conditions.some(c => c.id === 'approval' && c.value);
   const needsApproval = hasDestructive && !hasApproval && availableConditions.includes('approval');
@@ -332,7 +339,7 @@ export default function FlowColumnsBuilder({ flow, onSave, onBack, onAuditLog }:
         <Column
           n={2}
           title="Conditions"
-          count={trigger ? `${onCount} of ${availableConditions.length}` : undefined}
+          count={trigger ? `${onCount} of ${shownConditions.length}` : undefined}
         >
           {!trigger ? (
             <Empty>Choose a trigger first — it decides which conditions are available.</Empty>
@@ -342,6 +349,7 @@ export default function FlowColumnsBuilder({ flow, onSave, onBack, onAuditLog }:
                   pushed to the bottom. */}
               {/* The always-on ones first — every automation has them. */}
               {[...allConditions(trigger)]
+                .filter(c => !(own && c.id === 'customers'))
                 .sort((a, b) => rank(a.id) - rank(b.id))
                 .map(({ id, available, reason }) => {
                 const cfg = CONDITION_BY_ID[id];
@@ -405,7 +413,7 @@ export default function FlowColumnsBuilder({ flow, onSave, onBack, onAuditLog }:
                         it changes as you get closer: switch it on, then say who. */}
                     {id === 'approval' && needsApproval && available && !st.on && (
                       <FieldNote className="mt-1.5 ml-6">
-                        This automation changes systems in the customer's environment and nothing is
+                        This automation changes systems in {own ? 'your' : "the customer's"} environment and nothing is
                         holding it back. Switch this on if a human should see it first.
                       </FieldNote>
                     )}
@@ -451,7 +459,7 @@ export default function FlowColumnsBuilder({ flow, onSave, onBack, onAuditLog }:
                           <Dropdown
                             value={st.value}
                             onChange={v => setCond(id, { value: v })}
-                            options={cfg.options!}
+                            options={own && id === 'approval' ? cfg.options!.filter(o => o !== 'The customer') : cfg.options!}
                             placeholder="Choose…"
                             className={SEL}
                           />
@@ -511,7 +519,7 @@ export default function FlowColumnsBuilder({ flow, onSave, onBack, onAuditLog }:
                               flow will actually do. */}
                           {st.on && actionChangesCustomerSystems({ key: id, action: id, param: st.param }) && (
                             <span className="px-1.5 py-0.5 rounded-[4px] text-[10px] font-medium bg-[#eef1f3] text-[#5c707a]">
-                              Changes customer systems
+                              Changes {own ? 'your' : 'customer'} systems
                             </span>
                           )}
                         </span>

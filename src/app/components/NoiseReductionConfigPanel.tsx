@@ -4,6 +4,8 @@ import { X, Search, Check, Plus, Users, Zap, Trash2 } from "lucide-react";
 import { toast } from "sonner@2.0.3";
 import NoiseReductionOptionsModal from "../imports/pasted_text/noise-reduction-modal";
 import PresetModal from "./PresetModal";
+import { TENANTS, someTenants } from "./tenants";
+import { useWorkspace } from "./WorkspaceContext";
 
 type Client = {
   id: string;
@@ -36,26 +38,36 @@ export default function NoiseReductionConfigPanel({
   clients: initialClients,
   onSave,
 }: NoiseReductionConfigPanelProps) {
+  // The single-tenant product has one workspace and no clients, so the panel
+  // drops everything that only makes sense for many — apply-to-all, presets,
+  // levels, the client list — and reads as the company's own setting: one
+  // switch. Saving hands straight back to the page, which asks for the
+  // auto-close options in its own modal (this one's options modal talks in
+  // clients).
+  const ws = useWorkspace();
+  const single = ws.single;
   const [clients, setClients] = useState<Client[]>(initialClients);
   const [applyToAll, setApplyToAll] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedLevels, setSelectedLevels] = useState<Set<number>>(new Set([1, 2, 3, 4]));
   const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
+  // Client ids are tenant names, so a preset is a list of tenants. It may
+  // name tenants this rule does not run on; those are skipped when applied.
   const [presets, setPresets] = useState<Preset[]>([
     {
       id: "preset-1",
       name: "John's Clients",
-      clientIds: ["client-1", "client-5", "client-12", "client-18"],
+      clientIds: someTenants(12, 2),
     },
     {
       id: "preset-2",
       name: "Top Tier Clients",
-      clientIds: ["client-2", "client-3", "client-7", "client-9", "client-14"],
+      clientIds: TENANTS.slice(0, 9),
     },
     {
       id: "preset-3",
       name: "New Onboardings",
-      clientIds: ["client-55", "client-56", "client-57", "client-58", "client-59", "client-60"],
+      clientIds: TENANTS.slice(-6),
     },
   ]);
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
@@ -199,6 +211,12 @@ export default function NoiseReductionConfigPanel({
   const handleSave = () => {
     // Check if any clients are enabled before opening the modal
     const enabledClients = clients.filter(c => c.enabled);
+
+    if (single) {
+      onSave(clients, false);
+      onClose();
+      return;
+    }
     
     if (enabledClients.length === 0) {
       toast.error('Please enable at least one client before configuring');
@@ -242,6 +260,47 @@ export default function NoiseReductionConfigPanel({
         </div>
 
         <div className="flex-1 overflow-y-auto">
+          {single ? (
+          <div className="px-6 py-4">
+            {clients.map((client) => (
+              <div key={client.id} className="flex items-start justify-between gap-4">
+                <div className="flex-1">
+                  <h3 className="text-sm font-bold text-[#092e3f]">
+                    Noise reduction {client.enabled ? "on" : "off"}
+                  </h3>
+                  <p className="text-xs text-[#6b828c] leading-relaxed mt-1">
+                    {client.enabled
+                      ? "False positives from this rule are auto-closed before they reach your analysts."
+                      : "Every incident from this rule reaches your analysts. Turn it on to auto-close false positives."}
+                  </p>
+                  <div className="flex items-center gap-3 mt-2">
+                    <span className="text-[10px] text-[#6b828c]">FP Rate: <span className="text-xs font-medium text-[#092e3f]">{client.falsePositiveRate}%</span></span>
+                    <span className="text-[10px] text-[#6b828c]">Score: <span className="text-xs font-medium text-[#092e3f]">{client.score}</span></span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => handleClientToggle(client.id)}
+                  className="shrink-0 mt-1"
+                  role="switch"
+                  aria-checked={client.enabled}
+                >
+                  <div
+                    className={`w-12 h-6 rounded-full relative transition-colors ${
+                      client.enabled ? "bg-[#4CAF50]" : "bg-[#e5f2f4]"
+                    }`}
+                  >
+                    <div
+                      className={`absolute top-0.5 w-5 h-5 bg-white rounded-full transition-all ${
+                        client.enabled ? "right-0.5" : "left-0.5"
+                      }`}
+                    ></div>
+                  </div>
+                </button>
+              </div>
+            ))}
+          </div>
+          ) : (
+          <>
           <div className="bg-[#e5f2f4] px-6 py-3 border-b border-[#6b828c]/20">
             <div className="flex items-center justify-between">
               <span className="text-sm text-[#092e3f]">
@@ -318,7 +377,7 @@ export default function NoiseReductionConfigPanel({
                 >
                   <span>{preset.name}</span>
                   <span className="text-[10px] opacity-70">
-                    ({preset.clientIds.length})
+                    ({clients.filter((c) => preset.clientIds.includes(c.id)).length})
                   </span>
                 </button>
               ))}
@@ -513,6 +572,8 @@ export default function NoiseReductionConfigPanel({
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
 
         <div className="px-6 py-4 border-t border-[#e5f2f4] flex items-center justify-end gap-3 shrink-0">
@@ -526,7 +587,7 @@ export default function NoiseReductionConfigPanel({
             onClick={handleSave}
             className="px-5 py-2.5 text-sm bg-[#092e3f] text-white hover:bg-[#0a3d52] rounded-[8px] transition-colors font-medium"
           >
-            Configure
+            {single ? "Save" : "Configure"}
           </button>
         </div>
         </div>

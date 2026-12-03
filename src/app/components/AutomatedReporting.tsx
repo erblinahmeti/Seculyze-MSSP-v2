@@ -6,6 +6,8 @@ import {
 } from 'lucide-react';
 import { TABLE_SHELL, TABLE_HEAD, TABLE_TH, TABLE_BODY, TABLE_ROW, TABLE_TD } from './tableStyles';
 import Pagination from './Pagination';
+import { useWorkspace } from './WorkspaceContext';
+import { TENANTS } from './tenants';
 
 // ─── Data model ───────────────────────────────────────────────────────────────
 // Prototype only. Mirrors Seculyze's per-client automated report delivery:
@@ -29,20 +31,40 @@ interface ClientDelivery {
   hasLogo: boolean; // inherited from Client Registry
 }
 
-const INITIAL_CLIENTS: ClientDelivery[] = [
-  { id: 'c1', clientName: 'Test04 SomeName A/S', contactEmail: 'kristian@seculyze.com', automatic: true, dayOfMonth: 1, channel: 'email', sla: 'business_hours', hasItsm: false, lastSent: { label: 'Sent 31 Jul', status: 'sent' }, hasLogo: false },
-  { id: 'c2', clientName: 'procost-pro-008', contactEmail: 'kristian@seculyze.com', automatic: true, dayOfMonth: 28, channel: 'email', sla: 'business_hours', hasItsm: false, lastSent: { label: 'Sent 31 Jul', status: 'sent' }, hasLogo: false },
-  { id: 'c3', clientName: 'protune-pro-009', contactEmail: null, automatic: false, dayOfMonth: null, channel: 'unset', sla: 'business_hours', hasItsm: false, lastSent: null, hasLogo: false },
-  { id: 'c4', clientName: 'Nike EMEA', contactEmail: 'soc-contact@nike.com', automatic: true, dayOfMonth: 5, channel: 'itsm', sla: '24x7', hasItsm: true, lastSent: { label: 'Sent 5 Aug', status: 'sent' }, hasLogo: true },
-  { id: 'c5', clientName: 'Adidas Group', contactEmail: 'security@adidas.com', automatic: true, dayOfMonth: 15, channel: 'email', sla: 'business_hours', hasItsm: false, lastSent: { label: 'Scheduled 15 Aug', status: 'scheduled' }, hasLogo: true },
-  { id: 'c6', clientName: 'Apple Retail', contactEmail: 'itsec@apple.com', automatic: true, dayOfMonth: 3, channel: 'itsm', sla: '24x7', hasItsm: false, lastSent: { label: 'Failed 3 Aug', status: 'failed' }, hasLogo: true },
-  { id: 'c7', clientName: 'Microsoft Partner Ops', contactEmail: 'reports@microsoft.com', automatic: true, dayOfMonth: 1, channel: 'email', sla: '24x7', hasItsm: false, lastSent: { label: 'Sent 1 Aug', status: 'sent' }, hasLogo: true },
-  { id: 'c8', clientName: 'Google Cloud Sec', contactEmail: 'gcpsec@google.com', automatic: false, dayOfMonth: null, channel: 'unset', sla: 'business_hours', hasItsm: true, lastSent: null, hasLogo: false },
-  { id: 'c9', clientName: 'Amazon Retail', contactEmail: 'compliance@amazon.com', automatic: true, dayOfMonth: 20, channel: 'email', sla: 'business_hours', hasItsm: false, lastSent: { label: 'Scheduled 20 Aug', status: 'scheduled' }, hasLogo: true },
-  { id: 'c10', clientName: 'Tesla Energy', contactEmail: 'secops@tesla.com', automatic: true, dayOfMonth: 10, channel: 'email', sla: '24x7', hasItsm: false, lastSent: { label: 'Sent 10 Aug', status: 'sent' }, hasLogo: false },
-  { id: 'c11', clientName: 'Meta Platforms', contactEmail: 'infosec@meta.com', automatic: false, dayOfMonth: null, channel: 'unset', sla: 'business_hours', hasItsm: false, lastSent: null, hasLogo: true },
-  { id: 'c12', clientName: 'Netflix Studios', contactEmail: 'sec-reports@netflix.com', automatic: true, dayOfMonth: 25, channel: 'itsm', sla: 'business_hours', hasItsm: true, lastSent: { label: 'Sent 25 Jul', status: 'sent' }, hasLogo: false },
-];
+// One row per tenant under management, so the table names the same customers
+// as the workspace switcher. The spread is deterministic — same tenant, same
+// row on every load — and covers each state the table has to show: off with no
+// contact, ITSM with and without an integration, a failed send, no logo.
+function deliveryFor(name: string, i: number): ClientDelivery {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const off = i % 7 === 2;
+  const noContact = i % 13 === 2;
+  const hasItsm = i % 4 === 0;
+  const day = [1, 5, 15, 3, 10, 20, 25, 28][i % 8];
+  const failed = !off && i % 10 === 5;
+  // Sends on or before the 13th have gone out this month; later ones are queued.
+  const lastSent: ClientDelivery['lastSent'] = off
+    ? null
+    : failed
+      ? { label: `Failed ${day} Aug`, status: 'failed' }
+      : day <= 13
+        ? { label: `Sent ${day} Aug`, status: 'sent' }
+        : { label: `Scheduled ${day} Aug`, status: 'scheduled' };
+  return {
+    id: name,
+    clientName: name,
+    contactEmail: noContact ? null : `security@${slug}.com`,
+    automatic: !off,
+    dayOfMonth: off ? null : day,
+    channel: off ? 'unset' : hasItsm && i % 8 === 0 ? 'itsm' : 'email',
+    sla: i % 3 === 0 ? '24x7' : 'business_hours',
+    hasItsm,
+    lastSent,
+    hasLogo: i % 5 !== 3,
+  };
+}
+
+const INITIAL_CLIENTS: ClientDelivery[] = TENANTS.map(deliveryFor);
 
 // Deterministic colour per client, for the logo-present initials badge.
 const LOGO_COLORS = ['#2A96A8', '#c07d1e', '#2f7d52', '#c2453d', '#5c707a', '#1e7d8f'];
@@ -67,8 +89,21 @@ function rowsEqual(a: ClientDelivery, b: ClientDelivery) {
   return a.automatic === b.automatic && a.dayOfMonth === b.dayOfMonth && a.channel === b.channel && a.sla === b.sla;
 }
 
+// The page used to carry its own Multi-/Single-tenant toggle, which could say
+// "single" while the console's workspace said "All clients". It now follows
+// the workspace switch, which stands in for two separate products: the MSSP
+// console, and the standalone app a company runs for itself. The standalone
+// branch must read as that app — "your report", never one client of many.
 export default function AutomatedReporting() {
-  const [mode, setMode] = useState<'multi' | 'single'>('multi');
+  const ws = useWorkspace();
+  const single = ws.single && !!ws.tenant;
+  // Delivery config lives here, not in the cards. The standalone view borrows
+  // its tenant's row from the fleet data only because both products share one
+  // prototype; nothing in that view lets on that other rows exist.
+  const [delivery, setDelivery] = useState<ClientDelivery[]>(INITIAL_CLIENTS);
+  const saveDelivery = (rows: ClientDelivery[]) =>
+    setDelivery(prev => prev.map(r => rows.find(x => x.id === r.id) ?? r));
+  const tenantDelivery = single ? delivery.find(d => d.id === ws.tenant) : undefined;
 
   return (
     <div className="flex-1 bg-gradient-to-br from-gray-50 to-gray-100 overflow-auto">
@@ -83,32 +118,23 @@ export default function AutomatedReporting() {
             <div>
               <h1 className="text-[#092E3F] text-xl font-semibold">Automated Reporting</h1>
               <p className="text-sm text-[#092E3F]/60">
-                {mode === 'multi'
-                  ? 'Generate client reports, manage your template, and configure automatic monthly delivery.'
-                  : 'Generate your report, manage your template, and configure automatic monthly delivery.'}
+                {single
+                  ? 'Generate your report and configure its automatic monthly delivery.'
+                  : 'Generate client reports, manage your template, and configure automatic monthly delivery.'}
               </p>
             </div>
           </div>
-
-          <div className="flex items-center gap-1 bg-[#eef1f3] rounded-[8px] p-1 shrink-0">
-            <button
-              onClick={() => setMode('multi')}
-              className={`px-3 py-1.5 rounded-[8px] text-xs font-medium transition-colors ${mode === 'multi' ? 'bg-white text-[#092E3F] shadow-sm' : 'text-[#092E3F]/60 hover:text-[#092E3F]'}`}
-            >
-              Multi-tenant
-            </button>
-            <button
-              onClick={() => setMode('single')}
-              className={`px-3 py-1.5 rounded-[8px] text-xs font-medium transition-colors ${mode === 'single' ? 'bg-white text-[#092E3F] shadow-sm' : 'text-[#092E3F]/60 hover:text-[#092E3F]'}`}
-            >
-              Single-tenant
-            </button>
-          </div>
         </div>
 
-        <GenerateReportCard singleTenant={mode === 'single'} />
-        <TemplateBrandingCard singleTenant={mode === 'single'} />
-        {mode === 'multi' ? <DeliveryTableCard /> : <SingleTenantDeliveryCard />}
+        {/* Keyed by scope so a report generated for one tenant can't be
+            exported as PowerPoint after switching to another. The keys are
+            prefixed because these cards are siblings — two bare tenant names
+            collide ("two children with the same key"). */}
+        <GenerateReportCard key={`report-${ws.tenant ?? 'all'}`} single={single} />
+        <TemplateBrandingCard single={single} />
+        {single && tenantDelivery
+          ? <SingleTenantDeliveryCard key={`delivery-${tenantDelivery.id}`} saved={tenantDelivery} onSave={row => saveDelivery([row])} />
+          : <DeliveryTableCard saved={delivery} onSave={saveDelivery} />}
         <WhatsIncludedCard />
       </div>
     </div>
@@ -117,10 +143,11 @@ export default function AutomatedReporting() {
 
 // ─── Card 1 — Generate Report ─────────────────────────────────────────────────
 
-const CLIENT_OPTIONS = INITIAL_CLIENTS.map(c => c.clientName);
 const DATE_RANGES = ['Current Month', 'Last Month', 'Last 3 Months'] as const;
 
-function GenerateReportCard({ singleTenant }: { singleTenant?: boolean }) {
+/** `single` = the standalone app: the report is the company's own — no picker. */
+function GenerateReportCard({ single }: { single: boolean }) {
+  const singleTenant = single;
   const [client, setClient] = useState('');
   const [dateRange, setDateRange] = useState<typeof DATE_RANGES[number]>('Current Month');
   const [sla, setSla] = useState<Sla>('business_hours');
@@ -137,7 +164,7 @@ function GenerateReportCard({ singleTenant }: { singleTenant?: boolean }) {
     setTimeout(() => {
       setIsGenerating(false);
       setReportReady(true);
-      toast.success(`Report generated${singleTenant ? '' : ` for ${client}`}`);
+      toast.success(singleTenant ? 'Report generated' : `Report generated for ${client}`);
     }, 1200);
   };
 
@@ -160,7 +187,7 @@ function GenerateReportCard({ singleTenant }: { singleTenant?: boolean }) {
               className="w-full px-3 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] focus:outline-none focus:border-[#2A96A8]"
             >
               <option value="">Select a client…</option>
-              {CLIENT_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
+              {TENANTS.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           </Labeled>
         )}
@@ -217,10 +244,11 @@ function GenerateReportCard({ singleTenant }: { singleTenant?: boolean }) {
 }
 
 // ─── Card 2 — Template ─────────────────────────────────────────────────────────
-// Applies to every client's report — one active template at a time: either the
-// Seculyze default, or a single custom upload (uploading again replaces it).
+// One active template at a time: either the Seculyze default, or a single
+// custom upload (uploading again replaces it). For an MSSP it applies to every
+// client's report; in the standalone app it is simply the company's own.
 
-function TemplateBrandingCard({ singleTenant }: { singleTenant?: boolean }) {
+function TemplateBrandingCard({ single }: { single: boolean }) {
   const [customTemplate, setCustomTemplate] = useState<string | null>(null);
   const [useCustom, setUseCustom] = useState(false);
 
@@ -228,10 +256,11 @@ function TemplateBrandingCard({ singleTenant }: { singleTenant?: boolean }) {
   const activeName = useCustom && customTemplate ? customTemplate : 'Seculyze default template';
 
   const uploadTemplate = () => {
-    const name = customTemplate ? 'Nike custom deck (2).pptx' : 'Nike custom deck.pptx';
+    // Named for the MSSP, not a customer — it goes on every customer's report.
+    const name = customTemplate ? 'Custom report deck (2).pptx' : 'Custom report deck.pptx';
     setCustomTemplate(name);
     setUseCustom(true);
-    toast.success(`"${name}" uploaded and applied${singleTenant ? '' : ' to all clients'}`);
+    toast.success(single ? `"${name}" uploaded and applied` : `"${name}" uploaded and applied to all ${TENANTS.length} clients`);
   };
 
   const removeCustomTemplate = () => {
@@ -243,8 +272,8 @@ function TemplateBrandingCard({ singleTenant }: { singleTenant?: boolean }) {
   return (
     <Card icon={Presentation} title="Template">
       <p className="text-xs text-[#092E3F]/60 mb-4">
-        {singleTenant
-          ? "Applies to your report — choose the default, or upload one custom template to use instead."
+        {single
+          ? 'Applies to your report — choose the default, or upload one custom template to use instead.'
           : "Applies to every client's report — choose the default, or upload one custom template to use instead."}
       </p>
 
@@ -273,9 +302,8 @@ function TemplateBrandingCard({ singleTenant }: { singleTenant?: boolean }) {
 
 // ─── Card 3 — Automatic delivery table ────────────────────────────────────────
 
-function DeliveryTableCard() {
-  const [saved, setSaved] = useState<ClientDelivery[]>(INITIAL_CLIENTS);
-  const [draft, setDraft] = useState<ClientDelivery[]>(INITIAL_CLIENTS);
+function DeliveryTableCard({ saved, onSave }: { saved: ClientDelivery[]; onSave: (rows: ClientDelivery[]) => void }) {
+  const [draft, setDraft] = useState<ClientDelivery[]>(saved);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDay, setBulkDay] = useState('');
@@ -322,14 +350,14 @@ function DeliveryTableCard() {
   const allFilteredSelected = filtered.length > 0 && filtered.every(r => selected.has(r.id));
 
   const commitRow = (id: string) => {
-    setSaved(prev => prev.map(r => r.id === id ? draft.find(d => d.id === id)! : r));
+    onSave([draft.find(d => d.id === id)!]);
     toast.success('Delivery config saved');
     setConfirmSave(null);
   };
 
   const commitAllDirty = () => {
     const count = dirtyIds.size;
-    setSaved(draft);
+    onSave(draft);
     toast.success(`Saved ${count} change${count !== 1 ? 's' : ''}`);
     setConfirmSave(null);
   };
@@ -567,43 +595,31 @@ function DeliveryTableCard() {
 }
 
 // ─── Card 3b — Single-tenant delivery config ──────────────────────────────────
-// Same fields as a row in the multi-tenant table, but for one organization —
-// no search, bulk actions or pagination needed.
+// The standalone app's own delivery settings — the same fields as a row in the
+// MSSP table, with no search, bulk actions or pagination. Worded as the
+// company's own settings: no client, portal or registry, which are MSSP ideas.
 
-interface OrgDelivery {
-  automatic: boolean;
-  dayOfMonth: number | null;
-  channel: Channel;
-  sla: Sla;
-  lastSent: { label: string; status: DeliveryStatus } | null;
-}
-
-const INITIAL_ORG_DELIVERY: OrgDelivery = {
-  automatic: true,
-  dayOfMonth: 1,
-  channel: 'email',
-  sla: 'business_hours',
-  lastSent: { label: 'Sent 31 Jul', status: 'sent' },
-};
-
-function SingleTenantDeliveryCard() {
-  const [saved, setSaved] = useState<OrgDelivery>(INITIAL_ORG_DELIVERY);
-  const [draft, setDraft] = useState<OrgDelivery>(INITIAL_ORG_DELIVERY);
+function SingleTenantDeliveryCard({ saved, onSave }: { saved: ClientDelivery; onSave: (row: ClientDelivery) => void }) {
+  const [draft, setDraft] = useState<ClientDelivery>(saved);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const isDirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  const patch = (p: Partial<OrgDelivery>) => setDraft(prev => ({ ...prev, ...p }));
+  const isDirty = !rowsEqual(draft, saved);
+  const patch = (p: Partial<ClientDelivery>) => setDraft(prev => ({ ...prev, ...p }));
 
   const commit = () => {
-    setSaved(draft);
-    toast.success('Delivery config saved');
+    onSave(draft);
+    toast.success('Delivery settings saved');
     setConfirmOpen(false);
   };
 
   return (
     <Card icon={Users} title="Automatic delivery">
       <p className="text-xs text-[#092E3F]/60 mb-4">
-        Configure how and when your monthly report is auto-sent. Email goes to your registry contact; ITSM requires an ITSM integration configured.
+        Configure how and when your previous month&rsquo;s report is sent automatically.{' '}
+        {saved.contactEmail
+          ? <>Email goes to <span className="text-[#092E3F]">{saved.contactEmail}</span>.</>
+          : <>No contact email is set up yet.</>}{' '}
+        ITSM requires an ITSM integration to be configured.
       </p>
 
       <div className="grid grid-cols-4 gap-4 mb-5">
@@ -636,11 +652,12 @@ function SingleTenantDeliveryCard() {
             value={draft.channel}
             disabled={!draft.automatic}
             onChange={e => patch({ channel: e.target.value as Channel })}
+            title={!draft.hasItsm ? 'ITSM requires an ITSM integration to be configured' : undefined}
             className="w-full px-3 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] disabled:bg-gray-50 disabled:text-[#b7c4c9] focus:outline-none focus:border-[#2A96A8]"
           >
             {!draft.automatic && <option value="unset">Select…</option>}
             <option value="email">Email</option>
-            <option value="itsm">ITSM</option>
+            <option value="itsm" disabled={!draft.hasItsm}>ITSM{!draft.hasItsm ? ' (not configured)' : ''}</option>
           </select>
         </Labeled>
         <Labeled label="SLA">
@@ -679,7 +696,7 @@ function SingleTenantDeliveryCard() {
       {confirmOpen && (
         <ConfirmDialog
           title="Save delivery changes?"
-          message="This updates your organization's automatic delivery config — the same setting you see in the client portal."
+          message="This updates your automatic delivery settings for future monthly reports."
           confirmLabel="Save"
           onCancel={() => setConfirmOpen(false)}
           onConfirm={commit}

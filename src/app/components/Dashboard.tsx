@@ -15,7 +15,6 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
-  Building2,
   Calendar,
   BarChart3,
   LineChart as LineChartIcon,
@@ -27,13 +26,31 @@ import {
 import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, BarChart, Bar, PieChart, Pie, Cell } from 'recharts';
 import { toast } from 'sonner@2.0.3';
 import { TABLE_HEAD, TABLE_TH, TABLE_ROW, TABLE_TD } from './tableStyles';
+import { useWorkspace } from './WorkspaceContext';
+import { TENANTS } from './tenants';
+
+// A stable number per tenant, so a tenant outside the top five still gets the
+// same mock figures every time it is opened rather than new ones per render.
+const seedOf = (name: string) =>
+  [...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+
+// The detections that make up a tenant's alert volume in its own workspace.
+// Shares sum below 1 on purpose — the long tail is not worth a row.
+const TOP_DETECTIONS = [
+  { rule: 'Suspicious PowerShell Execution', share: 0.28, criticalShare: 0.4 },
+  { rule: 'Brute Force Attack against GitHub Account', share: 0.21, criticalShare: 0.3 },
+  { rule: 'Impossible Travel Detection', share: 0.16, criticalShare: 0.2 },
+  { rule: 'Unusual Network Connection', share: 0.12, criticalShare: 0.1 },
+  { rule: 'Legacy TLS Protocol Usage Detected', share: 0.09, criticalShare: 0 },
+];
 
 function Dashboard() {
+  // The page follows the workspace switch rather than keeping a client picker
+  // of its own — a second picker could say Nike while the sidebar said Adidas.
+  const ws = useWorkspace();
   const [timeRange, setTimeRange] = useState('Last 7 days');
   const [isTimeRangeOpen, setIsTimeRangeOpen] = useState(false);
   const [selectedClient, setSelectedClient] = useState<string | null>(null);
-  const [clientFilter, setClientFilter] = useState('All Clients');
-  const [isClientFilterOpen, setIsClientFilterOpen] = useState(false);
 
   // Tuning Impact states
   const [tuningTimeRange, setTuningTimeRange] = useState('Last 30 days');
@@ -46,18 +63,19 @@ function Dashboard() {
 
   // Multi-client threat trend data (inspired by the attached image)
   const threatTrendData = [
-    { date: 'Jan', nike: 45, adidas: 32, apple: 28, microsoft: 20, amazon: 18 },
-    { date: 'Feb', nike: 52, adidas: 38, apple: 31, microsoft: 24, amazon: 22 },
-    { date: 'Mar', nike: 48, adidas: 42, apple: 35, microsoft: 28, amazon: 25 },
-    { date: 'Apr', nike: 61, adidas: 45, apple: 38, microsoft: 31, amazon: 28 },
-    { date: 'May', nike: 55, adidas: 48, apple: 42, microsoft: 35, amazon: 31 },
-    { date: 'Jun', nike: 67, adidas: 52, apple: 45, microsoft: 38, amazon: 35 }
+    { date: 'Jan', nike: 45, adidas: 32, puma: 28, underArmour: 20, reebok: 18 },
+    { date: 'Feb', nike: 52, adidas: 38, puma: 31, underArmour: 24, reebok: 22 },
+    { date: 'Mar', nike: 48, adidas: 42, puma: 35, underArmour: 28, reebok: 25 },
+    { date: 'Apr', nike: 61, adidas: 45, puma: 38, underArmour: 31, reebok: 28 },
+    { date: 'May', nike: 55, adidas: 48, puma: 42, underArmour: 35, reebok: 31 },
+    { date: 'Jun', nike: 67, adidas: 52, puma: 45, underArmour: 38, reebok: 35 }
   ];
 
   // Client data with logos and metrics
-  const topClientsData = [
+  const topClientsData: { name: string; key: 'nike' | 'adidas' | 'puma' | 'underArmour' | 'reebok'; logo: string; threats: number; critical: number; trend: string; status: string; color: string }[] = [
     { 
       name: 'Nike', 
+      key: 'nike',
       logo: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=100&h=100&fit=crop',
       threats: 67,
       critical: 12,
@@ -67,6 +85,7 @@ function Dashboard() {
     },
     { 
       name: 'Adidas', 
+      key: 'adidas',
       logo: 'https://images.unsplash.com/photo-1556906781-9a412961c28c?w=100&h=100&fit=crop',
       threats: 52,
       critical: 8,
@@ -75,7 +94,8 @@ function Dashboard() {
       color: '#f59e0b'
     },
     { 
-      name: 'Apple', 
+      name: 'Puma', 
+      key: 'puma',
       logo: 'https://images.unsplash.com/photo-1608231387042-66d1773070a5?w=100&h=100&fit=crop',
       threats: 45,
       critical: 6,
@@ -84,7 +104,8 @@ function Dashboard() {
       color: '#3b82f6'
     },
     { 
-      name: 'Microsoft', 
+      name: 'Under Armour', 
+      key: 'underArmour',
       logo: 'https://images.unsplash.com/photo-1606107557195-0e29a4b5b4aa?w=100&h=100&fit=crop',
       threats: 38,
       critical: 4,
@@ -93,7 +114,8 @@ function Dashboard() {
       color: '#10b981'
     },
     { 
-      name: 'Amazon', 
+      name: 'Reebok', 
+      key: 'reebok',
       logo: 'https://images.unsplash.com/photo-1523474253046-8cd2748b5fd2?w=100&h=100&fit=crop',
       threats: 35,
       critical: 3,
@@ -107,7 +129,7 @@ function Dashboard() {
   const recentIncidents = [
     { client: 'Nike', type: 'Ransomware Detection', severity: 'Critical', time: '5 min ago', status: 'active' },
     { client: 'Adidas', type: 'Data Exfiltration', severity: 'Critical', time: '12 min ago', status: 'active' },
-    { client: 'Apple', type: 'Unauthorized Access', severity: 'High', time: '28 min ago', status: 'investigating' },
+    { client: 'Puma', type: 'Unauthorized Access', severity: 'High', time: '28 min ago', status: 'investigating' },
     { client: 'Nike', type: 'Malware Activity', severity: 'High', time: '1 hour ago', status: 'investigating' }
   ];
 
@@ -139,20 +161,63 @@ function Dashboard() {
     }
   };
 
-  // Filter data based on clientFilter
-  const filteredTopClients = clientFilter === 'All Clients' 
-    ? topClientsData 
-    : topClientsData.filter(c => c.name === clientFilter);
+  // One tenant's own figures. The top five keep the numbers they have in the
+  // fleet table; anyone else gets a smaller, seeded set, because a tenant
+  // outside the top five has by definition fewer threats than Reebok.
+  const tenantFigures = (name: string) => {
+    const top = topClientsData.find(c => c.name === name);
+    if (top) return { threats: top.threats, critical: top.critical, trend: top.trend, key: top.key as string | null };
+    const seed = seedOf(name);
+    const threats = 8 + (seed % 26);
+    const change = ((seed % 70) / 10) - 3;
+    return {
+      threats,
+      critical: seed % 4,
+      trend: `${change >= 0 ? '+' : ''}${change.toFixed(1)}%`,
+      key: null,
+    };
+  };
 
-  const filteredIncidents = clientFilter === 'All Clients'
-    ? recentIncidents
-    : recentIncidents.filter(i => i.client === clientFilter);
+  const tenant = ws.single ? ws.tenant : null;
+  const tenantFig = tenant ? tenantFigures(tenant) : null;
 
-  // Calculate filtered metrics
-  const getFilteredMetrics = () => {
-    if (clientFilter === 'All Clients') {
-      return {
-        totalClients: 247,
+  // In a workspace the trend is that tenant against its own past months, not
+  // against other customers. Outside the top five the shape follows Nike's,
+  // scaled to the tenant's volume.
+  const ownTrendData = tenantFig
+    ? threatTrendData.map(d => ({
+        date: d.date,
+        threats: tenantFig.key
+          ? d[tenantFig.key as keyof typeof d] as number
+          : Math.round(d.nike * tenantFig.threats / 67),
+      }))
+    : [];
+
+  const ownDetections = tenantFig
+    ? TOP_DETECTIONS.map(d => ({
+        rule: d.rule,
+        alerts: Math.max(1, Math.round(tenantFig.threats * d.share)),
+        critical: Math.round(tenantFig.critical * d.criticalShare),
+      }))
+    : [];
+
+  const filteredIncidents = tenant
+    ? recentIncidents.filter(i => i.client === tenant)
+    : recentIncidents;
+
+  const metrics = tenantFig
+    ? {
+        totalClients: 1,
+        activeThreats: tenantFig.threats,
+        criticalIncidents: tenantFig.critical,
+        avgResponseTime: '3.8m',
+        clientTrend: '+0%',
+        threatTrend: tenantFig.trend,
+        incidentTrend: tenantFig.trend,
+        responseTrend: '-12%'
+      }
+    : {
+        totalClients: TENANTS.length,
         activeThreats: 1834,
         criticalIncidents: 33,
         avgResponseTime: '4.2m',
@@ -161,34 +226,6 @@ function Dashboard() {
         incidentTrend: '-3.1%',
         responseTrend: '-15%'
       };
-    }
-
-    // Single client metrics
-    const client = topClientsData.find(c => c.name === clientFilter);
-    if (!client) return null;
-
-    return {
-      totalClients: 1,
-      activeThreats: client.threats,
-      criticalIncidents: client.critical,
-      avgResponseTime: '3.8m',
-      clientTrend: '+0%',
-      threatTrend: client.trend,
-      incidentTrend: client.trend,
-      responseTrend: '-12%'
-    };
-  };
-
-  const metrics = getFilteredMetrics() || {
-    totalClients: 0,
-    activeThreats: 0,
-    criticalIncidents: 0,
-    avgResponseTime: '0m',
-    clientTrend: '+0%',
-    threatTrend: '+0%',
-    incidentTrend: '+0%',
-    responseTrend: '+0%'
-  };
 
   // All Tuning Impact data
   const allTuningImpactData = {
@@ -280,8 +317,49 @@ function Dashboard() {
     ]
   };
 
-  const tuningImpactData = allTuningImpactData[tuningTimeRange as keyof typeof allTuningImpactData];
-  const logCostsData = allLogCostsData[logCostsTimeRange as keyof typeof allLogCostsData];
+  // Tuning and cost figures are sums across the whole book. Single-tenant view
+  // is a separate product — one company, no book — so they are scaled to this
+  // workspace's share of the threat volume rather than shown at fleet size.
+  // The share is capped so even the busiest workspace stays clearly one
+  // company's numbers; MSSP view keeps its figures exactly as they were.
+  const share = tenantFig ? Math.min(0.3, Math.max(0.04, (tenantFig.threats / 67) * 0.3)) : 1;
+  const sc = (n: number) => Math.round(n * share);
+  const eurK = (n: number) => (n >= 1000 ? `€${(n / 1000).toFixed(1)}k` : `€${n}`);
+  const shown = tenantFig
+    ? {
+        falsePositives: String(sc(78)),
+        closed: String(sc(124)),
+        total: String(sc(324)),
+        savings: eurK(sc(48500)),
+        hours: `${sc(1240).toLocaleString()}h`,
+        costSavings: `€${sc(4800).toLocaleString()}`,
+        actualCost: `€${sc(10200).toLocaleString()}`,
+        baselineCost: `€${sc(15000).toLocaleString()}`,
+        sinceOnboarding: eurK(sc(28800)),
+      }
+    : {
+        falsePositives: '78',
+        closed: '124',
+        total: '324',
+        savings: '€48.5k',
+        hours: '1,240h',
+        costSavings: '€4,800',
+        actualCost: '€10,200',
+        baselineCost: '€15,000',
+        sinceOnboarding: '€28.8k',
+      };
+
+  const tuningImpactRows = allTuningImpactData[tuningTimeRange as keyof typeof allTuningImpactData];
+  const logCostsRows = allLogCostsData[logCostsTimeRange as keyof typeof allLogCostsData];
+  const tuningImpactData = tenantFig
+    ? tuningImpactRows.map(r => ({ ...r, falsePositives: sc(r.falsePositives), closedWithSeculyze: sc(r.closedWithSeculyze), totalIncidents: sc(r.totalIncidents) }))
+    : tuningImpactRows;
+  const logCostsData = tenantFig
+    ? logCostsRows.map(r => ({ ...r, baselineCost: sc(r.baselineCost), actualCost: sc(r.actualCost) }))
+    : logCostsRows;
+  // "Client Satisfaction" is the MSSP's promise to its customers; a company
+  // running its own workspace has response targets, not clients.
+  const shownSla = tenantFig ? slaData.filter(m => m.metric !== 'Client Satisfaction') : slaData;
 
   return (
     <div className="flex-1 bg-gradient-to-br from-gray-50 to-gray-100 overflow-auto">
@@ -289,41 +367,16 @@ function Dashboard() {
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h1 className="text-[#092E3F]">MSSP Dashboard</h1>
-            <p className="text-sm text-[#092E3F]/60">Real-time security operations overview</p>
+            <h1 className="text-[#092E3F]">{tenant ? 'Security Overview' : 'MSSP Dashboard'}</h1>
+            <p className="text-sm text-[#092E3F]/60">
+              {tenant
+                ? 'Real-time security operations in your workspace'
+                : `Real-time security operations across all ${TENANTS.length} clients`}
+            </p>
           </div>
           
           {/* Filters */}
           <div className="flex items-center gap-3">
-            {/* Client Filter Dropdown */}
-            <div className="relative">
-              <button
-                onClick={() => setIsClientFilterOpen(!isClientFilterOpen)}
-                className="flex items-center gap-2 px-4 py-2 bg-white border border-[var(--stroke)] rounded-[8px] hover:border-[#2A96A8] transition-all text-sm text-[#092E3F]"
-              >
-                <Building2 className="w-4 h-4 text-[#092E3F]/60" />
-                <span>{clientFilter}</span>
-                <ChevronDown className="w-4 h-4 text-[#092E3F]/60" />
-              </button>
-              {isClientFilterOpen && (
-                <div className="absolute right-0 mt-2 w-[180px] bg-white border border-[var(--stroke)] rounded-[8px] shadow-lg z-20 py-1">
-                  {['All Clients', 'Nike', 'Adidas', 'Apple', 'Microsoft', 'Amazon'].map((option) => (
-                    <button
-                      key={option}
-                      onClick={() => {
-                        setClientFilter(option);
-                        setIsClientFilterOpen(false);
-                        toast.success(option === 'All Clients' ? 'Showing all clients' : `Filtered by ${option}`);
-                      }}
-                      className="w-full text-left px-4 py-2 text-sm text-[#092E3F] hover:bg-gray-50 transition-colors"
-                    >
-                      {option}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             {/* Time Range Selector */}
             <div className="relative">
               <button
@@ -356,8 +409,9 @@ function Dashboard() {
         </div>
 
         {/* Overview Metric Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
-          {/* Total Clients */}
+        <div className={`grid grid-cols-1 md:grid-cols-2 ${tenant ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4 mb-4`}>
+          {/* Total Clients — a count of one says nothing inside a workspace */}
+          {!tenant && (
           <div className="bg-white border border-[var(--stroke)] rounded-[8px] p-5 hover:shadow-md transition-shadow">
             <div className="flex items-center justify-between mb-3">
               <div className="w-10 h-10 bg-[#2A96A8]/10 rounded-[8px] flex items-center justify-center">
@@ -373,6 +427,7 @@ function Dashboard() {
               <p className="text-2xl text-[#092E3F]">{metrics.totalClients}</p>
             </div>
           </div>
+          )}
 
           {/* Active Threats */}
           <div className="bg-white border border-[var(--stroke)] rounded-[8px] p-5 hover:shadow-md transition-shadow">
@@ -432,8 +487,10 @@ function Dashboard() {
           <div className="lg:col-span-2 bg-white border border-[var(--stroke)] rounded-[8px] p-6 hover:shadow-md transition-shadow">
             <div className="flex items-center justify-between mb-6">
               <div>
-                <h3 className="text-[#092E3F] mb-1">Client Threat Trends</h3>
-                <p className="text-xs text-[#092E3F]/60">Threat volume comparison across top clients</p>
+                <h3 className="text-[#092E3F] mb-1">{tenant ? 'Threat Trend' : 'Client Threat Trends'}</h3>
+                <p className="text-xs text-[#092E3F]/60">
+                  {tenant ? 'Threat volume month by month' : 'Threat volume comparison across top clients'}
+                </p>
               </div>
               <div className="flex items-center gap-2">
                 <Target className="w-4 h-4 text-[#092E3F]/40" />
@@ -443,7 +500,7 @@ function Dashboard() {
             {/* Chart */}
             <div className="h-[280px] mb-4 w-full min-h-[280px]">
               <ResponsiveContainer key="threat-trends-container" width="100%" height={280}>
-                <LineChart key="threat-trends-chart" data={threatTrendData}>
+                <LineChart key="threat-trends-chart" data={tenant ? ownTrendData : threatTrendData}>
                   <XAxis 
                     key="threat-trends-xaxis"
                     dataKey="date" 
@@ -464,56 +521,35 @@ function Dashboard() {
                       fontSize: '12px'
                     }}
                   />
-                  <Line 
-                    key="threat-line-nike"
-                    type="monotone" 
-                    dataKey="nike" 
-                    stroke="#ef4444" 
-                    strokeWidth={2}
-                    dot={{ fill: '#ef4444', r: 3 }}
-                    name="Nike"
-                  />
-                  <Line 
-                    key="threat-line-adidas"
-                    type="monotone" 
-                    dataKey="adidas" 
-                    stroke="#f59e0b" 
-                    strokeWidth={2}
-                    dot={{ fill: '#f59e0b', r: 3 }}
-                    name="Adidas"
-                  />
-                  <Line 
-                    key="threat-line-apple"
-                    type="monotone" 
-                    dataKey="apple" 
-                    stroke="#3b82f6" 
-                    strokeWidth={2}
-                    dot={{ fill: '#3b82f6', r: 3 }}
-                    name="Apple"
-                  />
-                  <Line 
-                    key="threat-line-microsoft"
-                    type="monotone" 
-                    dataKey="microsoft" 
-                    stroke="#10b981" 
-                    strokeWidth={2}
-                    dot={{ fill: '#10b981', r: 3 }}
-                    name="Microsoft"
-                  />
-                  <Line 
-                    key="threat-line-amazon"
-                    type="monotone" 
-                    dataKey="amazon" 
-                    stroke="#8b5cf6" 
-                    strokeWidth={2}
-                    dot={{ fill: '#8b5cf6', r: 3 }}
-                    name="Amazon"
-                  />
+                  {tenant ? (
+                    <Line 
+                      key="threat-line-own"
+                      type="monotone" 
+                      dataKey="threats" 
+                      stroke="#2A96A8" 
+                      strokeWidth={2}
+                      dot={{ fill: '#2A96A8', r: 3 }}
+                      name="Threats"
+                    />
+                  ) : (
+                    topClientsData.map(client => (
+                      <Line 
+                        key={`threat-line-${client.key}`}
+                        type="monotone" 
+                        dataKey={client.key} 
+                        stroke={client.color} 
+                        strokeWidth={2}
+                        dot={{ fill: client.color, r: 3 }}
+                        name={client.name}
+                      />
+                    ))
+                  )}
                 </LineChart>
               </ResponsiveContainer>
             </div>
 
-            {/* Legend */}
+            {/* Legend — one line needs no key */}
+            {!tenant && (
             <div className="flex items-center justify-center gap-4 flex-wrap">
               {topClientsData.map((client) => (
                 <button
@@ -533,6 +569,7 @@ function Dashboard() {
                 </button>
               ))}
             </div>
+            )}
           </div>
 
           {/* Threat Distribution Pie Chart */}
@@ -757,17 +794,17 @@ function Dashboard() {
               <div className="flex items-center gap-1.5">
                 <div className="w-2.5 h-2.5 rounded-full bg-[#2A96A8]" />
                 <span className="text-[10px] text-[#092E3F]/60">False Positives</span>
-                <span className="text-xs text-[#092E3F]">78</span>
+                <span className="text-xs text-[#092E3F]">{shown.falsePositives}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                 <span className="text-[10px] text-[#092E3F]/60">Closed w/ Seculyze</span>
-                <span className="text-xs text-[#092E3F]">124</span>
+                <span className="text-xs text-[#092E3F]">{shown.closed}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <div className="w-2.5 h-2.5 rounded-full bg-[#092E3F]" />
                 <span className="text-[10px] text-[#092E3F]/60">Total Incidents</span>
-                <span className="text-xs text-[#092E3F]">324</span>
+                <span className="text-xs text-[#092E3F]">{shown.total}</span>
               </div>
             </div>
 
@@ -782,11 +819,11 @@ function Dashboard() {
                 <p className="text-[10px] text-[#092E3F]/60 leading-tight">Seculyze Closing Rate</p>
               </div>
               <div className="text-center">
-                <p className="text-xl text-[#092E3F] mb-0.5">€48.5k</p>
+                <p className="text-xl text-[#092E3F] mb-0.5">{shown.savings}</p>
                 <p className="text-[10px] text-[#092E3F]/60 leading-tight">Est. Savings</p>
               </div>
               <div className="text-center">
-                <p className="text-xl text-[#092E3F] mb-0.5">1,240h</p>
+                <p className="text-xl text-[#092E3F] mb-0.5">{shown.hours}</p>
                 <p className="text-[10px] text-[#092E3F]/60 leading-tight">Est. Time Saved</p>
               </div>
             </div>
@@ -850,7 +887,7 @@ function Dashboard() {
                     key="log-costs-yaxis"
                     stroke="#092E3F40"
                     style={{ fontSize: '10px' }}
-                    tickFormatter={(value) => `€${value / 1000}k`}
+                    tickFormatter={(value) => (tenant && value < 1000 ? `€${value}` : `€${value / 1000}k`)}
                   />
                   <Tooltip 
                     key="log-costs-tooltip"
@@ -892,17 +929,17 @@ function Dashboard() {
               <div className="flex items-center gap-1.5">
                 <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                 <span className="text-[10px] text-[#092E3F]/60">Est. Savings</span>
-                <span className="text-xs text-[#092E3F]">€4,800</span>
+                <span className="text-xs text-[#092E3F]">{shown.costSavings}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <div className="w-2.5 h-2.5 rounded-full bg-[#2A96A8]" />
                 <span className="text-[10px] text-[#092E3F]/60">Actual Cost</span>
-                <span className="text-xs text-[#092E3F]">€10,200</span>
+                <span className="text-xs text-[#092E3F]">{shown.actualCost}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <div className="w-2.5 h-2.5 rounded-full bg-gray-400" />
                 <span className="text-[10px] text-[#092E3F]/60">Baseline Cost</span>
-                <span className="text-xs text-[#092E3F]">€15,000</span>
+                <span className="text-xs text-[#092E3F]">{shown.baselineCost}</span>
               </div>
             </div>
 
@@ -913,7 +950,7 @@ function Dashboard() {
                 <p className="text-[10px] text-[#092E3F]/60 leading-tight">Est. Savings as %</p>
               </div>
               <div className="text-center">
-                <p className="text-xl text-[#092E3F] mb-0.5">€28.8k</p>
+                <p className="text-xl text-[#092E3F] mb-0.5">{shown.sinceOnboarding}</p>
                 <p className="text-[10px] text-[#092E3F]/60 leading-tight">Savings since Onboarding</p>
               </div>
             </div>
@@ -922,7 +959,54 @@ function Dashboard() {
 
         {/* Bottom Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {/* Top Clients by Threat Volume */}
+          {/* Inside one workspace there is no other client to rank against, so
+              the ranking becomes the tenant's own: which detections raise its
+              threat volume. */}
+          {tenant ? (
+          <div className="lg:col-span-2 bg-white border border-[var(--stroke)] rounded-[8px] p-6 hover:shadow-md transition-shadow">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-[#092E3F] mb-1">Top Detections</h3>
+                <p className="text-xs text-[#092E3F]/60">Alert rules raising the most threats in your workspace</p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead className={TABLE_HEAD}>
+                  <tr>
+                    <th className={TABLE_TH}>Rank</th>
+                    <th className={TABLE_TH}>Alert Rule</th>
+                    <th className={TABLE_TH}>Threats</th>
+                    <th className={TABLE_TH}>Critical</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ownDetections.map((d, index) => (
+                    <tr key={d.rule} className={`${TABLE_ROW} border-b border-gray-100`}>
+                      <td className={TABLE_TD}>
+                        <span className="text-sm text-[#092E3F]">#{index + 1}</span>
+                      </td>
+                      <td className={TABLE_TD}>
+                        <span className="text-sm text-[#092E3F]">{d.rule}</span>
+                      </td>
+                      <td className={TABLE_TD}>
+                        <span className="text-sm text-[#092E3F]">{d.alerts}</span>
+                      </td>
+                      <td className={TABLE_TD}>
+                        {d.critical > 0 ? (
+                          <span className="px-2 py-1 bg-red-100 text-red-700 text-sm rounded-[4px]">{d.critical}</span>
+                        ) : (
+                          <span className="text-sm text-[#092E3F]/40">0</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          ) : (
           <div className="lg:col-span-2 bg-white border border-[var(--stroke)] rounded-[8px] p-6 hover:shadow-md transition-shadow">
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -946,7 +1030,7 @@ function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredTopClients.map((client, index) => (
+                  {topClientsData.map((client, index) => (
                     <tr 
                       key={client.name}
                       className={`${TABLE_ROW} border-b border-gray-100 cursor-pointer ${
@@ -1009,6 +1093,7 @@ function Dashboard() {
               </table>
             </div>
           </div>
+          )}
 
           {/* Recent Critical Incidents & SLA */}
           <div className="space-y-4">
@@ -1022,13 +1107,17 @@ function Dashboard() {
               </div>
 
               <div className="space-y-3">
+                {filteredIncidents.length === 0 && (
+                  <p className="text-xs text-[#092E3F]/60">No critical incidents in the last hour.</p>
+                )}
                 {filteredIncidents.map((incident, index) => (
                   <div key={index} className="p-3 bg-gray-50 rounded-[8px] hover:bg-gray-100 transition-colors cursor-pointer">
+                    {/* In a workspace every row is the same client — lead with what happened */}
                     <div className="flex items-start justify-between mb-2">
-                      <span className="text-xs text-[#092E3F]">{incident.client}</span>
+                      <span className="text-xs text-[#092E3F]">{tenant ? incident.type : incident.client}</span>
                       <span className="text-xs text-[#092E3F]/60">{incident.time}</span>
                     </div>
-                    <p className="text-xs text-[#092E3F]/80 mb-2">{incident.type}</p>
+                    {!tenant && <p className="text-xs text-[#092E3F]/80 mb-2">{incident.type}</p>}
                     <div className="flex items-center justify-between">
                       <span className={`text-xs px-2 py-0.5 rounded-[8px] ${
                         incident.severity === 'Critical' 
@@ -1048,13 +1137,13 @@ function Dashboard() {
             <div className="bg-white border border-[var(--stroke)] rounded-[8px] p-6 hover:shadow-md transition-shadow">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h3 className="text-[#092E3F] mb-1">SLA Compliance</h3>
+                  <h3 className="text-[#092E3F] mb-1">{tenant ? 'Response Targets' : 'SLA Compliance'}</h3>
                   <p className="text-xs text-[#092E3F]/60">Current period performance</p>
                 </div>
               </div>
 
               <div className="space-y-4">
-                {slaData.map((item) => (
+                {shownSla.map((item) => (
                   <div key={item.metric}>
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs text-[#092E3F]">{item.metric}</span>

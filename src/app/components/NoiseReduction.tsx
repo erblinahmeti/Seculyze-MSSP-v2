@@ -28,10 +28,12 @@ import {
 } from 'lucide-react';
 import { TABLE_SHELL, TABLE_HEAD, TABLE_TH, TABLE_TH_INTERACTIVE, TABLE_BODY, TABLE_ROW, TABLE_TD } from './tableStyles';
 import Pagination from './Pagination';
+import { someTenants } from './tenants';
+import { useWorkspace } from './WorkspaceContext';
 
 interface NoiseReductionRule {
   id: string;
-  clients: number;
+  /** Tenants whose workspace runs this rule. */
   clientNames: string[];
   alertType: string;
   totalFalsePositives: number;
@@ -40,8 +42,54 @@ interface NoiseReductionRule {
   totalUniqueEntities: number;
   sourceProduct: string;
   autoclosedIncidents: number;
-  isActive: boolean;
-  enabledClients?: number; // Number of clients with noise reduction enabled
+  /**
+   * Tenants with noise reduction on for this rule. The state is per tenant,
+   * not per rule: a single boolean is what let a toggle in one tenant's
+   * workspace switch it on for tenants nobody was looking at.
+   */
+  enabledFor: string[];
+}
+
+/**
+ * On for this tenant, or — across the book — on for anyone. "Partial" in the
+ * fleet view is worked out from enabledFor against clientNames.
+ */
+function isOnFor(rule: NoiseReductionRule, tenant: string | null): boolean {
+  return tenant ? rule.enabledFor.includes(tenant) : rule.enabledFor.length > 0;
+}
+
+function hash(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** Which tenants a mock rule reaches, and how many of them have it on. */
+function reach(count: number, offset: number, enabled: number) {
+  const clientNames = someTenants(count, offset);
+  return { clientNames, enabledFor: clientNames.slice(0, enabled) };
+}
+
+/**
+ * One tenant's slice of a rule. The mock figures are fleet totals, and showing
+ * Nike the false positives of forty-odd workspaces as if they were its own
+ * would be the same mistake as showing it their toggles. The share is seeded
+ * so a tenant's numbers hold still between visits, and the shares of every
+ * tenant on a rule add back up to roughly the fleet figure.
+ */
+function forTenant(rule: NoiseReductionRule, tenant: string): NoiseReductionRule {
+  const weight = (name: string) => 3 + (hash(name + rule.id) % 5);
+  const total = rule.clientNames.reduce((sum, name) => sum + weight(name), 0);
+  const share = weight(tenant) / total;
+  const drift = (hash(tenant + rule.alertType) % 11) - 5;
+  return {
+    ...rule,
+    totalFalsePositives: Math.max(1, Math.round(rule.totalFalsePositives * share)),
+    falsePositiveRate: Math.min(99, Math.max(1, Math.round((rule.falsePositiveRate + drift) * 10) / 10)),
+    last30Days: Math.round(rule.last30Days * share * 100) / 100,
+    totalUniqueEntities: Math.max(1, Math.round(rule.totalUniqueEntities * share)),
+    autoclosedIncidents: Math.round(rule.autoclosedIncidents * share),
+  };
 }
 
 /**
@@ -113,7 +161,6 @@ interface Incident {
   id: string;
   client: {
     name: string;
-    logo: string;
   };
   incidentNumber: string;
   status: IncidentStatus;
@@ -132,143 +179,113 @@ interface Incident {
 const mockRules: NoiseReductionRule[] = [
   {
     id: '1',
-    clients: 5,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google'],
+    ...reach(42, 0, 0),
     alertType: 'User login from different countries within 3 hours',
     totalFalsePositives: 1247,
     falsePositiveRate: 78.5,
     last30Days: 1.4,
     totalUniqueEntities: 342,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 0,
-    isActive: false,
-    enabledClients: 0
+    autoclosedIncidents: 0
   },
   {
     id: '2',
-    clients: 3,
-    clientNames: ['Nike', 'Apple', 'Google'],
+    ...reach(18, 11, 18),
     alertType: 'Multiple failed login attempts (VPN users)',
     totalFalsePositives: 892,
     falsePositiveRate: 65.2,
     last30Days: 2.1,
     totalUniqueEntities: 187,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 234,
-    isActive: true,
-    enabledClients: 3
+    autoclosedIncidents: 234
   },
   {
     id: '3',
-    clients: 7,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon', 'Samsung'],
+    ...reach(51, 3, 29),
     alertType: 'Unusual number of authentication errors',
     totalFalsePositives: 1534,
     falsePositiveRate: 82.1,
     last30Days: 3.2,
     totalUniqueEntities: 456,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 567,
-    isActive: true,
-    enabledClients: 4
+    autoclosedIncidents: 567
   },
   {
     id: '4',
-    clients: 2,
-    clientNames: ['Microsoft', 'Apple'],
+    ...reach(12, 23, 0),
     alertType: 'Suspicious email forwarding rule detected',
     totalFalsePositives: 423,
     falsePositiveRate: 45.7,
     last30Days: 0.8,
     totalUniqueEntities: 89,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 0,
-    isActive: false,
-    enabledClients: 0
+    autoclosedIncidents: 0
   },
   {
     id: '5',
-    clients: 4,
-    clientNames: ['Amazon', 'Samsung', 'Nike', 'Adidas'],
+    ...reach(30, 37, 30),
     alertType: 'Office 365 inbox rule with suspicious keywords',
     totalFalsePositives: 678,
     falsePositiveRate: 71.3,
     last30Days: 1.9,
     totalUniqueEntities: 234,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 156,
-    isActive: true,
-    enabledClients: 4
+    autoclosedIncidents: 156
   },
   {
     id: '6',
-    clients: 6,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon'],
+    ...reach(38, 5, 0),
     alertType: 'Potential privilege escalation via role assignment',
     totalFalsePositives: 956,
     falsePositiveRate: 68.9,
     last30Days: 2.7,
     totalUniqueEntities: 178,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 89,
-    isActive: false,
-    enabledClients: 0
+    autoclosedIncidents: 89
   },
   {
     id: '7',
-    clients: 3,
-    clientNames: ['Samsung', 'Amazon', 'Google'],
+    ...reach(20, 29, 0),
     alertType: 'Mass download activity detected',
     totalFalsePositives: 534,
     falsePositiveRate: 52.4,
     last30Days: 1.2,
     totalUniqueEntities: 145,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 0,
-    isActive: false,
-    enabledClients: 0
+    autoclosedIncidents: 0
   },
   {
     id: '8',
-    clients: 5,
-    clientNames: ['Nike', 'Apple', 'Microsoft', 'Google', 'Amazon'],
+    ...reach(36, 17, 36),
     alertType: 'Suspicious PowerShell execution pattern',
     totalFalsePositives: 1123,
     falsePositiveRate: 74.6,
     last30Days: 3.1,
     totalUniqueEntities: 267,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 445,
-    isActive: true,
-    enabledClients: 5
+    autoclosedIncidents: 445
   },
   {
     id: '9',
-    clients: 4,
-    clientNames: ['Nike', 'Adidas', 'Microsoft', 'Samsung'],
+    ...reach(27, 44, 0),
     alertType: 'Unusual file share access pattern',
     totalFalsePositives: 789,
     falsePositiveRate: 61.3,
     last30Days: 2.4,
     totalUniqueEntities: 201,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 123,
-    isActive: false,
-    enabledClients: 0
+    autoclosedIncidents: 123
   },
   {
     id: '10',
-    clients: 2,
-    clientNames: ['Apple', 'Google'],
+    ...reach(14, 52, 0),
     alertType: 'Anomalous Azure AD sign-in properties',
     totalFalsePositives: 345,
     falsePositiveRate: 58.7,
     last30Days: 1.6,
     totalUniqueEntities: 98,
     sourceProduct: 'Microsoft Sentinel',
-    autoclosedIncidents: 0,
-    isActive: false,
-    enabledClients: 0
+    autoclosedIncidents: 0
   }
 ];
 
@@ -276,10 +293,7 @@ const mockRules: NoiseReductionRule[] = [
 const mockIncidentsForRules: Incident[] = [
   {
     id: 'inc-1',
-    client: { 
-      name: 'Nike', 
-      logo: 'https://images.unsplash.com/photo-1706879349357-f17b91de99a5?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxOaWtlJTIwbG9nb3xlbnwxfHx8fDE3NjY0ODU4MzV8MA&ixlib=rb-4.1.0&q=80&w=1080'
-    },
+    client: { name: 'Nike' },
     incidentNumber: '4152',
     status: 'New',
     type: 'User login from different countries within 3 hours',
@@ -295,16 +309,13 @@ const mockIncidentsForRules: Incident[] = [
   },
   {
     id: 'inc-2',
-    client: { 
-      name: 'Apple', 
-      logo: 'https://images.unsplash.com/photo-1609538106201-e0dc68873410?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBcHBsZSUyMGxvZ298ZW58MXx8fHwxNzY2NDQwNzI2fDA&ixlib=rb-4.1.0&q=80&w=1080'
-    },
+    client: { name: 'Puma' },
     incidentNumber: '4198',
     status: 'Closed',
     type: 'User login from different countries within 3 hours',
     created: '3h 45m ago',
     entities: [
-      { name: 'sarah.wilson@apple.com', type: 'Account' },
+      { name: 'sarah.wilson@puma.com', type: 'Account' },
       { name: '10.0.0.25', type: 'IP' }
     ],
     logs: 32,
@@ -314,16 +325,13 @@ const mockIncidentsForRules: Incident[] = [
   },
   {
     id: 'inc-3',
-    client: { 
-      name: 'Microsoft', 
-      logo: 'https://images.unsplash.com/photo-1662947036644-ecfde1221ac7?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxNaWNyb3NvZnQlMjBsb2dvfGVufDF8fHx8MTc2NjQyOTcwNHww&ixlib=rb-4.1.0&q=80&w=1080'
-    },
+    client: { name: 'Under Armour' },
     incidentNumber: '4210',
     status: 'Active',
     type: 'Multiple failed login attempts (VPN users)',
     created: '25m ago',
     entities: [
-      { name: 'vpn-user@microsoft.com', type: 'Account' }
+      { name: 'vpn-user@underarmour.com', type: 'Account' }
     ],
     logs: 78,
     sentinelSeverity: 'Medium',
@@ -332,16 +340,13 @@ const mockIncidentsForRules: Incident[] = [
   },
   {
     id: 'inc-4',
-    client: { 
-      name: 'Google', 
-      logo: 'https://images.unsplash.com/photo-1662947190722-5d272f82a526?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxHb29nbGUlMjBsb2dvfGVufDF8fHx8MTc2NjQ4NTgzNXww&ixlib=rb-4.1.0&q=80&w=1080'
-    },
+    client: { name: 'Reebok' },
     incidentNumber: '4215',
     status: 'New',
     type: 'Multiple failed login attempts (VPN users)',
     created: '45m ago',
     entities: [
-      { name: 'contractor@google.com', type: 'Account' },
+      { name: 'contractor@reebok.com', type: 'Account' },
       { name: '172.16.0.10', type: 'IP' }
     ],
     logs: 112,
@@ -351,10 +356,7 @@ const mockIncidentsForRules: Incident[] = [
   },
   {
     id: 'inc-5',
-    client: { 
-      name: 'Adidas', 
-      logo: 'https://images.unsplash.com/photo-1555274175-75f4056dfd05?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBZGlkYXMlMjBsb2dvfGVufDF8fHx8MTc2NjQ4NTgzNXww&ixlib=rb-4.1.0&q=80&w=1080'
-    },
+    client: { name: 'Adidas' },
     incidentNumber: '4220',
     status: 'Closed',
     type: 'Unusual number of authentication errors',
@@ -370,16 +372,13 @@ const mockIncidentsForRules: Incident[] = [
   },
   {
     id: 'inc-6',
-    client: { 
-      name: 'Amazon', 
-      logo: 'https://images.unsplash.com/photo-1523474253046-8cd2748b5fd2?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxBbWF6b24lMjBsb2dvfGVufDF8fHx8MTc2NjQ4NTgzNXww&ixlib=rb-4.1.0&q=80&w=1080'
-    },
+    client: { name: 'New Balance' },
     incidentNumber: '4225',
     status: 'New',
     type: 'Office 365 inbox rule with suspicious keywords',
     created: '1h 30m ago',
     entities: [
-      { name: 'user@amazon.com', type: 'Mailbox' }
+      { name: 'user@newbalance.com', type: 'Mailbox' }
     ],
     logs: 12,
     sentinelSeverity: 'Low',
@@ -388,16 +387,13 @@ const mockIncidentsForRules: Incident[] = [
   },
   {
     id: 'inc-7',
-    client: { 
-      name: 'Samsung', 
-      logo: 'https://images.unsplash.com/photo-1610945415295-d9bbf067e59c?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxTYW1zdW5nJTIwbG9nb3xlbnwxfHx8fDE3NjY0ODU4MzV8MA&ixlib=rb-4.1.0&q=80&w=1080'
-    },
+    client: { name: 'Asics' },
     incidentNumber: '4230',
     status: 'Active',
     type: 'Office 365 inbox rule with suspicious keywords',
     created: '50m ago',
     entities: [
-      { name: 'employee@samsung.com', type: 'Mailbox' },
+      { name: 'employee@asics.com', type: 'Mailbox' },
       { name: 'spam-filter.exe', type: 'Process' }
     ],
     logs: 8,
@@ -409,27 +405,21 @@ const mockIncidentsForRules: Incident[] = [
 
 const ITEMS_PER_PAGE = 10;
 
-// Mock client data for noise reduction configuration
-const mockClients = [
-  { id: 'client-1', name: 'Nike', enabled: false, level: 1, falsePositiveRate: 2.5, score: 92 },
-  { id: 'client-2', name: 'Adidas', enabled: false, level: 1, falsePositiveRate: 1.8, score: 95 },
-  { id: 'client-3', name: 'Apple', enabled: false, level: 1, falsePositiveRate: 3.2, score: 89 },
-  { id: 'client-4', name: 'Microsoft', enabled: false, level: 2, falsePositiveRate: 4.1, score: 85 },
-  { id: 'client-5', name: 'Google', enabled: false, level: 2, falsePositiveRate: 2.9, score: 90 },
-  { id: 'client-6', name: 'Amazon', enabled: false, level: 2, falsePositiveRate: 5.5, score: 78 },
-  { id: 'client-7', name: 'Samsung', enabled: false, level: 3, falsePositiveRate: 6.2, score: 75 },
-  { id: 'client-8', name: 'Facebook', enabled: false, level: 3, falsePositiveRate: 7.8, score: 68 },
-  { id: 'client-9', name: 'Tesla', enabled: false, level: 1, falsePositiveRate: 2.1, score: 94 },
-  { id: 'client-10', name: 'Netflix', enabled: false, level: 2, falsePositiveRate: 4.5, score: 82 },
-  { id: 'client-11', name: 'Spotify', enabled: false, level: 3, falsePositiveRate: 8.1, score: 65 },
-  { id: 'client-12', name: 'Uber', enabled: false, level: 2, falsePositiveRate: 5.0, score: 80 },
-  { id: 'client-13', name: 'Airbnb', enabled: false, level: 3, falsePositiveRate: 7.5, score: 70 },
-  { id: 'client-14', name: 'LinkedIn', enabled: false, level: 1, falsePositiveRate: 2.8, score: 91 },
-  { id: 'client-15', name: 'Twitter', enabled: false, level: 2, falsePositiveRate: 4.8, score: 81 },
-  { id: 'client-16', name: 'Snapchat', enabled: false, level: 3, falsePositiveRate: 9.2, score: 62 },
-  { id: 'client-17', name: 'Pinterest', enabled: false, level: 4, falsePositiveRate: 11.5, score: 55 },
-  { id: 'client-18', name: 'Adobe', enabled: false, level: 1, falsePositiveRate: 3.0, score: 88 },
-];
+// The config panel's row for one tenant. Level, FP rate and score are mock
+// figures, but seeded from the tenant's name so a tenant reads the same on
+// every rule and in both scopes.
+function panelClient(name: string, enabled: boolean) {
+  const h = hash(name);
+  const falsePositiveRate = Math.round((1.5 + (h % 100) / 10) * 10) / 10;
+  return {
+    id: name,
+    name,
+    enabled,
+    level: 1 + (h % 4),
+    falsePositiveRate,
+    score: Math.max(50, Math.round(98 - falsePositiveRate * 4)),
+  };
+}
 
 function ConfirmationModal({ 
   isOpen, 
@@ -438,6 +428,7 @@ function ConfirmationModal({
   isBulkAction = false,
   bulkCount = 0,
   selectedRulesData = [],
+  tenant = null,
   onConfirm 
 }: { 
   isOpen: boolean; 
@@ -446,6 +437,12 @@ function ConfirmationModal({
   isBulkAction?: boolean;
   bulkCount?: number;
   selectedRulesData?: NoiseReductionRule[];
+  /**
+   * Set in the single-tenant product: the change lands on that workspace
+   * alone, and the modal never mentions it — that customer has no other
+   * clients to tell it apart from.
+   */
+  tenant?: string | null;
   onConfirm: (config: NoiseReductionConfig) => void;
 }) {
   const [autoCloseTag, setAutoCloseTag] = useState('Autoclosed by Seculyze');
@@ -472,7 +469,7 @@ function ConfirmationModal({
       severity: severity === 'maintain' ? 'maintain' : severity,
       duration: duration === 'custom' ? parseInt(customDuration) : duration,
       incidentScope,
-      clientScope: isAllClients ? ['all'] : clientScope
+      clientScope: tenant ? [tenant] : isAllClients ? ['all'] : clientScope
     });
   };
 
@@ -621,7 +618,9 @@ function ConfirmationModal({
             </div>
           </div>
 
-          {/* Client Scope */}
+          {/* Client Scope — MSSP only. The single-tenant product has one
+              workspace and no notion of clients, so there is nothing to pick. */}
+          {!tenant && (
           <div>
             <label className="block text-sm text-[#092E3F] mb-3">Client Selection</label>
             <div className="grid grid-cols-2 gap-3">
@@ -678,6 +677,7 @@ function ConfirmationModal({
               </div>
             </div>
           </div>
+          )}
         </div>
 
         <div className="sticky bottom-0 bg-white border-t border-[var(--stroke)] p-6 flex gap-3 justify-end z-10">
@@ -753,19 +753,23 @@ function RuleDetailModal({
   isOpen,
   onClose,
   rule,
+  tenant,
   onToggle
 }: {
   isOpen: boolean;
   onClose: () => void;
   rule: NoiseReductionRule | null;
+  /** The tenant in view, or null across the book. */
+  tenant: string | null;
   onToggle: (rule: NoiseReductionRule) => void;
 }) {
   if (!isOpen || !rule) return null;
 
-  // Filter incidents by alert type
+  // Filter incidents by alert type — and in a workspace, to that tenant's own.
   const relatedIncidents = mockIncidentsForRules.filter(
-    incident => incident.type === rule.alertType
+    incident => incident.type === rule.alertType && (!tenant || incident.client.name === tenant)
   );
+  const isOn = isOnFor(rule, tenant);
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -815,20 +819,20 @@ function RuleDetailModal({
               <div>
                 <div className="text-xs text-[#092E3F]/60 mb-0.5">Status</div>
                 <div className="flex items-center gap-2">
-                  <span className={`text-sm ${rule.isActive ? 'text-[#2A96A8]' : 'text-gray-400'}`}>
-                    {rule.isActive ? 'Enabled' : 'Disabled'}
+                  <span className={`text-sm ${isOn ? 'text-[#2A96A8]' : 'text-gray-400'}`}>
+                    {isOn ? 'Enabled' : 'Disabled'}
                   </span>
                   <button
                     onClick={() => onToggle(rule)}
                     className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-[#2A96A8] focus:ring-offset-2 ${
-                      rule.isActive ? 'bg-[#2A96A8]' : 'bg-gray-200'
+                      isOn ? 'bg-[#2A96A8]' : 'bg-gray-200'
                     }`}
                     role="switch"
-                    aria-checked={rule.isActive}
+                    aria-checked={isOn}
                   >
                     <span
                       className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                        rule.isActive ? 'translate-x-5' : 'translate-x-0.5'
+                        isOn ? 'translate-x-5' : 'translate-x-0.5'
                       }`}
                     />
                   </button>
@@ -842,8 +846,9 @@ function RuleDetailModal({
                 <span className="text-xs text-[#092E3F]/60">Source:</span>
                 <span className="text-[#092E3F]">{rule.sourceProduct}</span>
               </div>
+              {!tenant && (
               <div className="flex items-center gap-2">
-                <span className="text-xs text-[#092E3F]/60">Clients ({rule.clients}):</span>
+                <span className="text-xs text-[#092E3F]/60">Clients ({rule.clientNames.length}):</span>
                 <div className="flex flex-wrap gap-1">
                   {rule.clientNames.slice(0, 3).map((client, idx) => (
                     <span key={idx} className="px-1.5 py-0.5 bg-white text-[#092E3F] text-xs rounded-[8px] border border-[var(--stroke)]">
@@ -857,6 +862,7 @@ function RuleDetailModal({
                   )}
                 </div>
               </div>
+              )}
             </div>
           </div>
 
@@ -878,7 +884,7 @@ function RuleDetailModal({
                   <table className="w-full">
                     <thead className={TABLE_HEAD}>
                       <tr>
-                        <th className={TABLE_TH}>Client</th>
+                        {!tenant && <th className={TABLE_TH}>Client</th>}
                         <th className={TABLE_TH}>Incident #</th>
                         <th className={TABLE_TH}>Status</th>
                         <th className={TABLE_TH}>Created</th>
@@ -891,16 +897,16 @@ function RuleDetailModal({
                     <tbody className={TABLE_BODY}>
                       {relatedIncidents.map((incident) => (
                         <tr key={incident.id} className={TABLE_ROW}>
+                          {!tenant && (
                           <td className={TABLE_TD}>
                             <div className="flex items-center gap-2">
-                              <img 
-                                src={incident.client.logo} 
-                                alt={incident.client.name}
-                                className="w-6 h-6 rounded-[8px] object-cover"
-                              />
+                              <span className="w-6 h-6 rounded-[4px] bg-[#092E3F]/5 text-[#092E3F]/70 text-xs flex items-center justify-center">
+                                {incident.client.name[0]}
+                              </span>
                               <span className="text-sm text-[#092E3F]">{incident.client.name}</span>
                             </div>
                           </td>
+                          )}
                           <td className={TABLE_TD}>
                             <span className="text-sm text-[#2A96A8]">#{incident.incidentNumber}</span>
                           </td>
@@ -982,6 +988,13 @@ function RuleDetailModal({
 }
 
 export default function NoiseReduction() {
+  // Single tenant is a separate product: a company running Seculyze on its own
+  // workspace, with no other tenants and no idea there could be any. So: the
+  // rules that run there, its own figures and on/off state, no client column,
+  // filter or picker, and no copy that names it as one of many. Every write
+  // is narrowed to that workspace (see setEnabled).
+  const ws = useWorkspace();
+  const viewTenant = ws.single ? ws.tenant : null;
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDate, setSelectedDate] = useState('Last 7 days');
   const [isDateDropdownOpen, setIsDateDropdownOpen] = useState(false);
@@ -1035,17 +1048,45 @@ export default function NoiseReduction() {
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [selectedRuleDetail, setSelectedRuleDetail] = useState<NoiseReductionRule | null>(null);
   const [isConfigPanelOpen, setIsConfigPanelOpen] = useState(false);
-  const [configAlertType, setConfigAlertType] = useState('');
+  const [configRuleId, setConfigRuleId] = useState<string | null>(null);
+
+  // The rows on screen. Across the book, every rule at fleet totals; in a
+  // workspace, only the rules that run there, at that tenant's share.
+  const viewRules = useMemo(
+    () => (viewTenant
+      ? rules.filter(r => r.clientNames.includes(viewTenant)).map(r => forTenant(r, viewTenant))
+      : rules),
+    [rules, viewTenant],
+  );
+
+  // A selection or client filter made for one tenant means nothing for the
+  // next, so switching workspace starts the table clean.
+  useEffect(() => {
+    setSelectedRules([]);
+    setCurrentPage(1);
+    setSelectedFilters(prev => ({ ...prev, clients: [] }));
+  }, [viewTenant]);
 
   // Sync selectedRuleDetail when rules change
   useEffect(() => {
     if (selectedRuleDetail) {
-      const updatedRule = rules.find(r => r.id === selectedRuleDetail.id);
+      const updatedRule = viewRules.find(r => r.id === selectedRuleDetail.id);
       if (updatedRule && JSON.stringify(updatedRule) !== JSON.stringify(selectedRuleDetail)) {
         setSelectedRuleDetail(updatedRule);
       }
     }
-  }, [rules]);
+  }, [viewRules]);
+
+  // The panel lists the tenants a save will write to — the rule's clients
+  // across the book, the one tenant in a workspace — so it can never change
+  // someone the user could not see. Memoised because the panel resets its
+  // edits whenever this list changes identity.
+  const configRule = rules.find(r => r.id === configRuleId) ?? null;
+  const configClients = useMemo(() => {
+    if (!configRule) return [];
+    const names = viewTenant ? [viewTenant] : configRule.clientNames;
+    return names.map(name => panelClient(name, configRule.enabledFor.includes(name)));
+  }, [configRule, viewTenant]);
 
   const dateFilterOptions = [
     'Last 24 hours',
@@ -1062,7 +1103,7 @@ export default function NoiseReduction() {
   ];
 
   const columnOptions = [
-    { key: 'clients', label: 'Clients' },
+    ...(viewTenant ? [] : [{ key: 'clients', label: 'Clients' }]),
     { key: 'alertType', label: 'Alert Type' },
     { key: 'totalFalsePositives', label: 'Total False Positives' },
     { key: 'falsePositiveRate', label: 'False Positive Rate' },
@@ -1167,11 +1208,27 @@ export default function NoiseReduction() {
     }
   };
 
+  // Every on/off write goes through here. `scope` names the tenants to touch
+  // ('all' = every client on the rule). In a workspace it is narrowed to the
+  // tenant in view whatever the caller asked for, so a toggle made while
+  // looking at Nike cannot reach Adidas.
+  const setEnabled = (ids: string[], on: boolean, scope: string[] | 'all') => {
+    const tenants = viewTenant
+      ? (scope === 'all' || scope.includes(viewTenant) ? [viewTenant] : [])
+      : scope;
+    setRules(prev => prev.map(r => {
+      if (!ids.includes(r.id)) return r;
+      const targets = tenants === 'all' ? r.clientNames : r.clientNames.filter(n => tenants.includes(n));
+      const enabledFor = on
+        ? Array.from(new Set([...r.enabledFor, ...targets]))
+        : r.enabledFor.filter(n => !targets.includes(n));
+      return { ...r, enabledFor };
+    }));
+  };
+
   const handleToggleRule = (rule: NoiseReductionRule) => {
-    if (rule.isActive) {
-      setRules(rules.map(r => 
-        r.id === rule.id ? { ...r, isActive: false } : r
-      ));
+    if (isOnFor(rule, viewTenant)) {
+      setEnabled([rule.id], false, 'all');
       toast.success(`Noise reduction disabled for "${rule.alertType}"`);
     } else {
       setSelectedRule(rule);
@@ -1180,13 +1237,12 @@ export default function NoiseReduction() {
   };
 
   const handleConfirmNoiseReduction = (config: NoiseReductionConfig) => {
+    const scope = config.clientScope.includes('all') ? 'all' : config.clientScope;
     if (isBulkAction) {
       // Handle bulk action
       if (bulkActionType === 'on') {
-        const inactiveRules = rules.filter(r => selectedRules.includes(r.id) && !r.isActive);
-        setRules(prev => prev.map(rule =>
-          selectedRules.includes(rule.id) ? { ...rule, isActive: true } : rule
-        ));
+        const inactiveRules = viewRules.filter(r => selectedRules.includes(r.id) && !isOnFor(r, viewTenant));
+        setEnabled(inactiveRules.map(r => r.id), true, scope);
         toast.success(`Noise reduction enabled for ${inactiveRules.length} rule${inactiveRules.length !== 1 ? 's' : ''}`);
       }
       setSelectedRules([]);
@@ -1194,11 +1250,7 @@ export default function NoiseReduction() {
       setBulkActionType(null);
     } else if (selectedRule) {
       // Handle single rule action
-      setRules(rules.map(rule => 
-        rule.id === selectedRule.id 
-          ? { ...rule, isActive: true }
-          : rule
-      ));
+      setEnabled([selectedRule.id], true, scope);
       toast.success(`Noise reduction enabled for "${selectedRule.alertType}"`);
       setSelectedRule(null);
     }
@@ -1206,8 +1258,8 @@ export default function NoiseReduction() {
   };
 
   const handleBulkTurnOn = () => {
-    const selectedRulesData = rules.filter(r => selectedRules.includes(r.id));
-    const inactiveCount = selectedRulesData.filter(r => !r.isActive).length;
+    const selectedRulesData = viewRules.filter(r => selectedRules.includes(r.id));
+    const inactiveCount = selectedRulesData.filter(r => !isOnFor(r, viewTenant)).length;
     
     if (inactiveCount === 0) {
       toast.error('All selected rules are already active');
@@ -1221,8 +1273,9 @@ export default function NoiseReduction() {
   };
 
   const handleBulkTurnOff = () => {
-    const selectedRulesData = rules.filter(r => selectedRules.includes(r.id));
-    const activeCount = selectedRulesData.filter(r => r.isActive).length;
+    const selectedRulesData = viewRules.filter(r => selectedRules.includes(r.id));
+    const activeRules = selectedRulesData.filter(r => isOnFor(r, viewTenant));
+    const activeCount = activeRules.length;
     
     if (activeCount === 0) {
       toast.error('All selected rules are already inactive');
@@ -1230,9 +1283,7 @@ export default function NoiseReduction() {
     }
     
     // Turn off doesn't need confirmation - just disable them
-    setRules(prev => prev.map(rule =>
-      selectedRules.includes(rule.id) ? { ...rule, isActive: false } : rule
-    ));
+    setEnabled(activeRules.map(r => r.id), false, 'all');
     
     toast.success(`Noise reduction disabled for ${activeCount} rule${activeCount !== 1 ? 's' : ''}`);
     setSelectedRules([]);
@@ -1244,7 +1295,7 @@ export default function NoiseReduction() {
 
   // Get unique filter options
   const uniqueClients = useMemo(() => {
-    return Array.from(new Set(mockRules.flatMap(r => r.clientNames))).sort();
+    return Array.from(new Set(mockRules.flatMap(r => r.clientNames))).sort((a, b) => a.localeCompare(b));
   }, []);
 
   const uniqueSourceProducts = useMemo(() => {
@@ -1266,19 +1317,20 @@ export default function NoiseReduction() {
 
   // Filter and sort logic
   const filteredRules = useMemo(() => {
-    let filtered = [...rules];
+    let filtered = [...viewRules];
 
-    // Search filter
+    // Search filter — client names only count across the book; in a
+    // workspace they would match every row or none.
     if (searchQuery) {
       filtered = filtered.filter(rule =>
         rule.alertType.toLowerCase().includes(searchQuery.toLowerCase()) ||
         rule.sourceProduct.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        rule.clientNames.some(name => name.toLowerCase().includes(searchQuery.toLowerCase()))
+        (!viewTenant && rule.clientNames.some(name => name.toLowerCase().includes(searchQuery.toLowerCase())))
       );
     }
 
     // Apply filters
-    if (selectedFilters.clients.length > 0) {
+    if (!viewTenant && selectedFilters.clients.length > 0) {
       filtered = filtered.filter(rule =>
         rule.clientNames.some(name => selectedFilters.clients.includes(name))
       );
@@ -1292,19 +1344,21 @@ export default function NoiseReduction() {
 
     if (selectedFilters.status.length > 0) {
       filtered = filtered.filter(rule => {
-        if (selectedFilters.status.includes('active') && rule.isActive) return true;
-        if (selectedFilters.status.includes('inactive') && !rule.isActive) return true;
+        if (selectedFilters.status.includes('active') && isOnFor(rule, viewTenant)) return true;
+        if (selectedFilters.status.includes('inactive') && !isOnFor(rule, viewTenant)) return true;
         return false;
       });
     }
 
     // Sort
     if (sortColumn) {
+      const sortValue = (r: NoiseReductionRule): any =>
+        sortColumn === 'qualityScore' ? qualityScore(r)
+          : sortColumn === 'clients' ? r.clientNames.length
+          : r[sortColumn as keyof NoiseReductionRule];
       filtered.sort((a, b) => {
-        let aValue: any = sortColumn === 'qualityScore'
-          ? qualityScore(a) : a[sortColumn as keyof NoiseReductionRule];
-        let bValue: any = sortColumn === 'qualityScore'
-          ? qualityScore(b) : b[sortColumn as keyof NoiseReductionRule];
+        let aValue: any = sortValue(a);
+        let bValue: any = sortValue(b);
 
         if (typeof aValue === 'number' && typeof bValue === 'number') {
           return sortDirection === 'asc' ? aValue - bValue : bValue - aValue;
@@ -1321,7 +1375,7 @@ export default function NoiseReduction() {
     }
 
     return filtered;
-  }, [rules, searchQuery, selectedFilters, sortColumn, sortDirection]);
+  }, [viewRules, viewTenant, searchQuery, selectedFilters, sortColumn, sortDirection]);
 
   // Pagination
   const totalPages = Math.ceil(filteredRules.length / pageSize);
@@ -1333,8 +1387,11 @@ export default function NoiseReduction() {
   const isAllSelected = selectedRules.length === filteredRules.length && filteredRules.length > 0;
   const isSomeSelected = selectedRules.length > 0 && selectedRules.length < filteredRules.length;
 
+  // The client filter is hidden in a workspace, so it does not count there.
+  const clientFilterCount = viewTenant ? 0 : selectedFilters.clients.length;
+
   const hasActiveFilters = 
-    selectedFilters.clients.length > 0 ||
+    clientFilterCount > 0 ||
     selectedFilters.sourceProducts.length > 0 ||
     selectedFilters.status.length > 0 ||
     searchQuery !== '' ||
@@ -1380,7 +1437,7 @@ export default function NoiseReduction() {
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#092E3F]/40" />
             <input
               type="text"
-              placeholder="Search by alert type, source product, or client..."
+              placeholder={viewTenant ? 'Search by alert type or source product...' : 'Search by alert type, source product, or client...'}
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -1436,9 +1493,9 @@ export default function NoiseReduction() {
             >
               <Filter className="w-4 h-4 text-[#092E3F]/60" />
               <span>Filters</span>
-              {(selectedFilters.clients.length > 0 || selectedFilters.sourceProducts.length > 0 || selectedFilters.status.length > 0) && (
+              {(clientFilterCount > 0 || selectedFilters.sourceProducts.length > 0 || selectedFilters.status.length > 0) && (
                 <span className="ml-1 px-1.5 py-0.5 bg-[#2A96A8] text-white text-xs rounded-[8px]">
-                  {selectedFilters.clients.length + selectedFilters.sourceProducts.length + selectedFilters.status.length}
+                  {clientFilterCount + selectedFilters.sourceProducts.length + selectedFilters.status.length}
                 </span>
               )}
             </button>
@@ -1454,7 +1511,8 @@ export default function NoiseReduction() {
                   <div className="px-4 py-3 border-b border-gray-100">
                     <p className="text-xs uppercase tracking-wider text-[#092E3F]/50">Advanced Filters</p>
                   </div>
-                    {/* Clients Filter */}
+                    {/* Clients Filter — across the book only */}
+                    {!viewTenant && (
                     <div className="border-b border-gray-100">
                       <button
                         className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-50 transition-colors"
@@ -1510,6 +1568,7 @@ export default function NoiseReduction() {
                         </div>
                       )}
                     </div>
+                    )}
 
                     {/* Source Products Filter */}
                     <div className="border-b border-gray-100">
@@ -1998,7 +2057,7 @@ export default function NoiseReduction() {
                     </div>
                   </th>
                   )}
-                  {visibleColumns.clients && (
+                  {visibleColumns.clients && !viewTenant && (
                   <th 
                     className={`${TABLE_TH} ${TABLE_TH_INTERACTIVE}`}
                     style={{ width: `${columnWidths.clients}px`, minWidth: `${columnWidths.clients}px`, maxWidth: `${columnWidths.clients}px` }}
@@ -2050,6 +2109,7 @@ export default function NoiseReduction() {
                     key={rule.id}
                     onClick={() => {
                       setSelectedRuleDetail(rule);
+                      setConfigRuleId(rule.id);
                       setIsConfigPanelOpen(true);
                     }}
                     className={`border-b border-gray-100 transition-colors group cursor-pointer ${
@@ -2097,7 +2157,7 @@ export default function NoiseReduction() {
                           className="text-[#092E3F] text-sm hover:text-[#2A96A8] cursor-pointer hover:underline transition-colors"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setConfigAlertType(rule.alertType);
+                            setConfigRuleId(rule.id);
                             setIsConfigPanelOpen(true);
                           }}
                         >
@@ -2145,14 +2205,14 @@ export default function NoiseReduction() {
                         <span className="text-[#2A96A8] text-sm">{rule.autoclosedIncidents}</span>
                       </td>
                     )}
-                    {visibleColumns.clients && (
+                    {visibleColumns.clients && !viewTenant && (
                       <td className={TABLE_TD}>
                         <div 
                           className="relative group/clients cursor-help"
                           onMouseEnter={() => setHoveredClientId(rule.id)}
                           onMouseLeave={() => setHoveredClientId(null)}
                         >
-                          <span className="text-[#092E3F] text-sm">{rule.clients}</span>
+                          <span className="text-[#092E3F] text-sm">{rule.clientNames.length}</span>
                           {hoveredClientId === rule.id && (
                             <div className="absolute left-0 top-full mt-2 bg-white border border-[var(--stroke)] rounded-[8px] p-3 shadow-xl z-10 min-w-[200px]">
                               <div className="text-sm text-gray-500 mb-2">Affected Clients:</div>
@@ -2170,8 +2230,12 @@ export default function NoiseReduction() {
                       <td className={TABLE_TD}>
                         <div className="flex items-center gap-3">
                           {(() => {
-                            const enabledClients = rule.enabledClients || 0;
-                            const totalClients = rule.clients;
+                            // In a workspace this is the tenant's own switch: one
+                            // client, on or off, never "Partial" and no n/m.
+                            const enabledClients = viewTenant
+                              ? (isOnFor(rule, viewTenant) ? 1 : 0)
+                              : rule.enabledFor.length;
+                            const totalClients = viewTenant ? 1 : rule.clientNames.length;
                             const isPartial = enabledClients > 0 && enabledClients < totalClients;
                             const isFullyEnabled = enabledClients === totalClients && totalClients > 0;
                             const isDisabled = enabledClients === 0;
@@ -2212,7 +2276,7 @@ export default function NoiseReduction() {
                                       : 'text-gray-400'
                                   }`}>
                                     {isFullyEnabled ? 'Enabled' : isPartial ? 'Partial' : 'Disabled'}
-                                    {(isFullyEnabled || isPartial) && (
+                                    {!viewTenant && (isFullyEnabled || isPartial) && (
                                       <span className="ml-1.5 text-[#092E3F]/60">
                                         {enabledClients}/{totalClients}
                                       </span>
@@ -2256,8 +2320,9 @@ export default function NoiseReduction() {
         }}
         rule={selectedRule}
         isBulkAction={isBulkAction}
-        bulkCount={isBulkAction ? rules.filter(r => selectedRules.includes(r.id) && !r.isActive).length : 0}
-        selectedRulesData={isBulkAction ? rules.filter(r => selectedRules.includes(r.id) && !r.isActive) : []}
+        bulkCount={isBulkAction ? viewRules.filter(r => selectedRules.includes(r.id) && !isOnFor(r, viewTenant)).length : 0}
+        selectedRulesData={isBulkAction ? viewRules.filter(r => selectedRules.includes(r.id) && !isOnFor(r, viewTenant)) : []}
+        tenant={viewTenant}
         onConfirm={handleConfirmNoiseReduction}
       />
 
@@ -2328,6 +2393,7 @@ export default function NoiseReduction() {
           setSelectedRuleDetail(null);
         }}
         rule={selectedRuleDetail}
+        tenant={viewTenant}
         onToggle={handleToggleRule}
       />
 
@@ -2335,10 +2401,23 @@ export default function NoiseReduction() {
       <NoiseReductionConfigPanel
         isOpen={isConfigPanelOpen}
         onClose={() => setIsConfigPanelOpen(false)}
-        alertType={configAlertType}
-        clients={mockClients}
-        onSave={(clients, applyToAll) => {
-          console.log('Saving noise reduction config:', { clients, applyToAll, alertType: configAlertType });
+        alertType={configRule?.alertType ?? ''}
+        clients={configClients}
+        onSave={(clients) => {
+          if (!configRule) return;
+          // Single tenant: the panel is one switch. Turning it on goes through
+          // the same confirm modal as the table toggle, so the options are
+          // asked the same way; turning it off is immediate, as in the table.
+          if (viewTenant) {
+            const want = clients.some(c => c.enabled);
+            const view = viewRules.find(r => r.id === configRule.id);
+            if (!view || want === isOnFor(view, viewTenant)) return;
+            handleToggleRule(view);
+            return;
+          }
+          // Write back exactly the tenants the panel listed, on or off.
+          setEnabled([configRule.id], true, clients.filter(c => c.enabled).map(c => c.name));
+          setEnabled([configRule.id], false, clients.filter(c => !c.enabled).map(c => c.name));
         }}
       />
       </div>

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 
 // ─── Dropdown ────────────────────────────────────────────────────────────────
@@ -11,6 +12,11 @@ import { Check, ChevronDown } from 'lucide-react';
 //
 // This uses MultiSelect's menu styling (white, the stroke, the shadow, teal
 // for the chosen row) so every menu in the builder opens the same way.
+//
+// The menu is drawn on the page body, placed under the field, not inside it:
+// a field in a pop-up or a side panel sits in a scrolling box, and a menu
+// drawn there was cut off at that box's edge. Near the bottom of the window it
+// opens upwards instead, and it closes when anything behind it scrolls.
 
 export interface DropdownGroup {
   label?: string;
@@ -47,9 +53,33 @@ export default function Dropdown({ value, onChange, options, placeholder, classN
 
   const choose = (v: string) => { onChange(v); setOpen(false); };
 
+  const field = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; width: number; top?: number; bottom?: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !field.current) { setAt(null); return; }
+    const r = field.current.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom;
+    const width = Math.max(r.width, 200);
+    const left = Math.min(r.left, window.innerWidth - width - 8);
+    setAt(below < 276 && r.top > below
+      ? { left, width, bottom: window.innerHeight - r.top + 4 }
+      : { left, width, top: r.bottom + 4 });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => { if (!menu.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
+  }, [open]);
+
   return (
     <div className="relative w-full min-w-0">
       <button
+        ref={field}
         type="button"
         onClick={() => setOpen(v => !v)}
         aria-haspopup="listbox"
@@ -62,12 +92,14 @@ export default function Dropdown({ value, onChange, options, placeholder, classN
         <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#6b828c]" />
       </button>
 
-      {open && (
+      {open && at && createPortal(
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div className="fixed inset-0 z-[100]" onClick={() => setOpen(false)} />
           <div
+            ref={menu}
             role="listbox"
-            className="absolute left-0 right-0 z-50 mt-1 min-w-[200px] max-h-[260px] overflow-y-auto py-1
+            style={{ left: at.left, width: at.width, top: at.top, bottom: at.bottom }}
+            className="fixed z-[101] max-h-[260px] overflow-y-auto py-1
                        bg-white rounded-[8px] shadow-xl border border-[var(--stroke)]"
           >
             {groups.map((g, gi) => (
@@ -96,7 +128,8 @@ export default function Dropdown({ value, onChange, options, placeholder, classN
               </div>
             ))}
           </div>
-        </>
+        </>,
+        document.body,
       )}
     </div>
   );

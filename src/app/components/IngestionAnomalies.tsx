@@ -8,6 +8,10 @@ import {
 } from 'lucide-react';
 import { TABLE_SHELL, GRID_HEAD, GRID_ROW, GRID_BODY, GRID_SCROLL } from './tableStyles';
 import Pagination from './Pagination';
+import { useScoped, useWorkspace } from './WorkspaceContext';
+import { someTenants } from './tenants';
+import { ListTitle, SearchBox, Segmented, SwitchBox } from './Toolbar';
+import { HOME_TENANT, unit, tenantScale, retext, tenantsIn, tenantsLabel, TenantSelect, TenantLink } from './costTenants';
 
 // ─── Data model ───────────────────────────────────────────────────────────────
 // Prototype only. Mirrors what Seculyze Cost watches for: ingestion that runs
@@ -31,6 +35,7 @@ interface Note { id: string; who: string; at: string; text: string }
 
 interface Anomaly {
   id: string;
+  tenant: string;       // whose workspace — a blind spot is always someone's
   source: string;
   icon: SourceIcon;
   kind: Kind;
@@ -65,7 +70,7 @@ const B_SEC = base(225, DAYS, 0);
 const B_SYS = base(84, DAYS, 1);
 const B_OFF = base(50, DAYS, 2);
 
-const ANOMALIES: Anomaly[] = [
+const TEMPLATES: Omit<Anomaly, 'tenant'>[] = [
   {
     id: 'a1', source: 'CommonSecurityLog', icon: 'shield', kind: 'spike',
     detectedAt: '20 Aug 04:10', window: 'Running for 3 days',
@@ -160,6 +165,34 @@ const ANOMALIES: Anomaly[] = [
     ],
     notes: [],
   },
+];
+
+// The rows above are the home tenant's, verbatim. A dozen other tenants get one
+// or two of the same anomalies, resized to their estate — most of the book is
+// quiet on any given day, which is what makes the noisy ones findable.
+function forTenant(t: Omit<Anomaly, 'tenant'>, tenant: string): Anomaly {
+  const k = tenantScale(tenant);
+  const size = (v: number) => Math.round(v * k);
+  return {
+    ...t,
+    id: `${tenant}:${t.id}`,
+    tenant,
+    baseline: t.baseline.map(size),
+    actual: t.actual.map(size),
+    finding: retext(t.finding, tenant, k),
+    timeline: t.timeline.map(e => ({ ...e, text: retext(e.text, tenant, k) })),
+    notes: t.notes.map(n => ({ ...n, id: `${tenant}:${n.id}`, text: retext(n.text, tenant, k) })),
+  };
+}
+
+const ANOMALIES: Anomaly[] = [
+  ...TEMPLATES.map(t => forTenant(t, HOME_TENANT)),
+  ...someTenants(12, 4).filter(t => t !== HOME_TENANT).flatMap(tenant => {
+    const first = TEMPLATES[Math.floor(unit(`anomaly-a:${tenant}`) * TEMPLATES.length)];
+    const second = TEMPLATES[Math.floor(unit(`anomaly-b:${tenant}`) * TEMPLATES.length)];
+    const picks = unit(`anomaly-n:${tenant}`) > 0.5 && second !== first ? [first, second] : [first];
+    return picks.map(t => forTenant(t, tenant));
+  }),
 ];
 
 const SOURCE_ICON: Record<SourceIcon, typeof TriangleAlert> = {
@@ -340,17 +373,25 @@ function AnomalyChart({ a }: { a: Anomaly }) {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function IngestionAnomalies() {
+  // In a single workspace: its anomalies only, today's page, with no notion
+  // that other tenants exist. Across the book every row and every count says
+  // which tenants it is about — "4 sources
+  // silent" is not actionable until it says whose.
+  const ws = useWorkspace();
   const [items, setItems] = useState<Anomaly[]>(ANOMALIES);
+  const scoped = useScoped(items, a => a.tenant);
   const [q, setQ] = useState('');
+  const [tenantFilter, setTenantFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState<Kind | 'all'>('all');
   const [openOnly, setOpenOnly] = useState(true);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [noteText, setNoteText] = useState('');
 
-  const rows = useMemo(() => items.map(a => ({ a, i: impact(a) })), [items]);
+  const rows = useMemo(() => scoped.map(a => ({ a, i: impact(a) })), [scoped]);
   const needle = q.trim().toLowerCase();
   const matches = rows.filter(({ a }) =>
-    (!needle || a.source.toLowerCase().includes(needle)) &&
+    (!needle || a.source.toLowerCase().includes(needle) || a.tenant.toLowerCase().includes(needle)) &&
+    (ws.single || tenantFilter === 'all' || a.tenant === tenantFilter) &&
     (kindFilter === 'all' || a.kind === kindFilter) &&
     (!openOnly || a.cause === 'unreviewed')
   );
@@ -358,19 +399,29 @@ export default function IngestionAnomalies() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const visible = matches.slice((page - 1) * pageSize, page * pageSize);
-  useEffect(() => { setPage(1); }, [needle, kindFilter, openOnly]);
+  useEffect(() => { setPage(1); }, [needle, kindFilter, openOnly, tenantFilter, ws.tenant, ws.single]);
 
   const totals = useMemo(() => {
     const open = rows.filter(({ a }) => a.cause === 'unreviewed');
+    const silent = open.filter(({ a }) => a.kind === 'silent');
+    const tenantsOf = (list: typeof rows) => new Set(list.map(({ a }) => a.tenant)).size;
     return {
       open: open.length,
       total: rows.length,
       extraCost: open.reduce((s, { i }) => s + i.extraCost, 0),
-      silent: open.filter(({ a }) => a.kind === 'silent').length,
+      silent: silent.length,
       missedGb: open.reduce((s, { i }) => s + i.missedGb, 0),
       kinds: rows.reduce((acc, { a }) => { acc[a.kind] = (acc[a.kind] || 0) + 1; return acc; }, {} as Record<Kind, number>),
+      openTenants: tenantsOf(open),
+      silentTenants: tenantsOf(silent),
+      spikeTenants: tenantsOf(open.filter(({ a }) => a.kind === 'spike')),
+      missedTenants: tenantsOf(open.filter(({ i }) => i.missedGb > 0)),
     };
   }, [rows]);
+
+  // A row's name everywhere it is acted on. In one workspace the source is
+  // enough; across the book the same table exists in sixty of them.
+  const nameOf = (a: Anomaly) => (ws.single ? a.source : `${a.tenant} · ${a.source}`);
 
   const resolve = (id: string, cause: Exclude<Cause, 'unreviewed'>) => {
     const a = items.find(x => x.id === id);
@@ -380,16 +431,17 @@ export default function IngestionAnomalies() {
       cause,
       timeline: [...x.timeline, { at: '22 Aug 14:32', text: `Resolved as ${CAUSE_META[cause].label.toLowerCase()} by John Doe` }],
     }));
-    toast.success(`${a.source} — resolved as ${CAUSE_META[cause].label.toLowerCase()}`);
+    toast.success(`${nameOf(a)} — resolved as ${CAUSE_META[cause].label.toLowerCase()}`);
   };
 
   const reopen = (id: string) => {
+    const a = items.find(x => x.id === id);
     setItems(prev => prev.map(x => x.id !== id ? x : {
       ...x,
       cause: 'unreviewed',
       timeline: [...x.timeline, { at: '22 Aug 14:32', text: 'Reopened by John Doe' }],
     }));
-    toast.success('Anomaly reopened');
+    toast.success(a ? `${nameOf(a)} — reopened` : 'Anomaly reopened');
   };
 
   const addNote = (id: string) => {
@@ -421,7 +473,9 @@ export default function IngestionAnomalies() {
                 <span className="px-1.5 py-0.5 rounded-[8px] text-[10px] font-medium bg-[#f1f4f5] text-[#5c707a]">Version A</span>
               </div>
               <p className="text-sm text-[#092E3F]/60">
-                Ingestion running above its usual pattern costs money. Ingestion that stops costs coverage. Both show up here.
+                {ws.single
+                  ? `Ingestion in your workspace running above its usual pattern costs money. Ingestion that stops costs coverage. Both show up here.`
+                  : 'Ingestion running above its usual pattern costs money. Ingestion that stops costs coverage. Both show up here, for every tenant.'}
               </p>
             </div>
           </div>
@@ -431,31 +485,46 @@ export default function IngestionAnomalies() {
             source has no dollar value, and averaging it into one number would
             hide the more urgent of the two. */}
         <div className="grid grid-cols-4 gap-4 mb-6">
-          <StatCard label="Open anomalies" value={String(totals.open)} sub={`${totals.total - totals.open} reviewed and closed`} />
+          <StatCard
+            label="Open anomalies"
+            value={String(totals.open)}
+            sub={ws.single
+              ? `${totals.total - totals.open} reviewed and closed`
+              : `across ${tenantsLabel(totals.openTenants)} · ${totals.total - totals.open} closed`}
+          />
+          {/* Across the book these are sums over several customers' bills, so
+              they say how many — never one figure that reads as one invoice. */}
           <StatCard
             label="Extra cost so far"
             value={money(totals.extraCost)}
-            sub="from open spikes, at $2.76/GB"
+            sub={ws.single
+              ? 'from open spikes, at $2.76/GB'
+              : `from open spikes in ${tenantsLabel(totals.spikeTenants)}, at $2.76/GB`}
             accent={totals.extraCost > 0 ? 'bad' : undefined}
           />
           <StatCard
             label="Data not collected"
             value={gb(totals.missedGb)}
-            sub="from open silences and drops"
+            sub={ws.single
+              ? 'from open silences and drops'
+              : `from open silences and drops in ${tenantsLabel(totals.missedTenants)}`}
             accent={totals.missedGb > 0 ? 'bad' : undefined}
           />
           <div className="bg-[#092E3F] rounded-[8px] p-4">
             <p className="text-[10px] font-medium uppercase tracking-wide text-[#2A96A8]">Sources silent</p>
             <p className="text-2xl font-semibold text-white tabular-nums mt-1">{totals.silent}</p>
             <p className="text-xs text-white/55 mt-0.5">
-              {totals.silent === 0 ? 'every source is reporting' : 'detections on these tables are not running'}
+              {totals.silent === 0
+                ? 'every source is reporting'
+                : ws.single
+                  ? 'detections on these tables are not running'
+                  : `across ${tenantsLabel(totals.silentTenants)} — detections on these tables are not running`}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 mb-4 flex-wrap">
-          <h2 className="text-sm font-semibold text-[#092E3F]">Anomalies</h2>
-          <span className="text-xs text-[#6b828c] inline-flex items-center gap-1">
+        <ListTitle title="Anomalies" count={matches.length}>
+          <span className="text-sm text-[#092E3F]/50 inline-flex items-center gap-1">
             detected against a 7-day baseline
             <InfoTip>
               Each table has a rolling 7-day baseline. Anything more than <span className="font-semibold">50% above</span> it
@@ -464,33 +533,24 @@ export default function IngestionAnomalies() {
               <span className="block mt-1.5">The shaded band on each chart is that threshold, so a row&rsquo;s graph shows exactly why it fired.</span>
             </InfoTip>
           </span>
-          <div className="flex-1" />
-          <button
-            onClick={() => setOpenOnly(v => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-xs font-medium border transition-colors ${
-              openOnly ? 'bg-[#e5f2f4] border-[#2A96A8]/40 text-[#1e7d8f]' : 'bg-white border-[var(--stroke)] text-[#092E3F]/70 hover:bg-[#f6f6f6]'
-            }`}
-          >
-            <Check className={`w-3.5 h-3.5 ${openOnly ? '' : 'opacity-30'}`} />
-            Open only
-          </button>
-          <div className="inline-flex p-0.5 bg-[#f1f4f5] rounded-[8px]">
-            <FilterBtn active={kindFilter === 'all'} onClick={() => setKindFilter('all')}>All {rows.length}</FilterBtn>
-            {(['spike', 'drop', 'silent'] as Kind[]).map(k => (
-              <FilterBtn key={k} active={kindFilter === k} onClick={() => setKindFilter(k)}>
-                {KIND_META[k].label.replace('Ingestion ', '').replace('Source ', '')} {totals.kinds[k] ?? 0}
-              </FilterBtn>
-            ))}
-          </div>
-          <div className="relative w-[200px]">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#6b828c]" />
-            <input
-              value={q}
-              onChange={e => setQ(e.target.value)}
-              placeholder="Search log sources"
-              className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-[var(--stroke)] rounded-[8px] text-xs text-[#092E3F] placeholder:text-[#b7c4c9] focus:outline-none focus:border-[#2A96A8]"
-            />
-          </div>
+        </ListTitle>
+
+        <div className="flex items-center gap-3 flex-wrap mb-3">
+          <SearchBox value={q} onChange={setQ} placeholder={ws.single ? 'Search log sources' : 'Search log sources or tenants'} />
+          <Segmented<'all' | Kind>
+            value={kindFilter}
+            onChange={setKindFilter}
+            options={[
+              { id: 'all', label: 'All', count: rows.length },
+              ...(['spike', 'drop', 'silent'] as Kind[]).map(k => ({
+                id: k, label: KIND_META[k].label.replace('Ingestion ', '').replace('Source ', '').replace(/^./, c => c.toUpperCase()), count: totals.kinds[k] ?? 0,
+              })),
+            ]}
+          />
+          {!ws.single && (
+            <TenantSelect value={tenantFilter} onChange={setTenantFilter} tenants={tenantsIn(items, a => a.tenant)} />
+          )}
+          <SwitchBox on={openOnly} onChange={() => setOpenOnly(v => !v)} title="Show only open anomalies">Open only</SwitchBox>
         </div>
 
         <div className={TABLE_SHELL}>
@@ -521,7 +581,10 @@ export default function IngestionAnomalies() {
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <Icon className="w-4 h-4 text-[#1e7d8f] shrink-0" />
-                      <p className="text-sm font-medium text-[#092E3F] truncate">{a.source}</p>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[#092E3F] truncate">{a.source}</p>
+                        {!ws.single && <p className="text-[11px] truncate"><TenantLink tenant={a.tenant} className="text-[#1e7d8f] hover:text-[#092E3F]" /></p>}
+                      </div>
                     </div>
 
                     <div>
@@ -599,7 +662,9 @@ export default function IngestionAnomalies() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-base font-semibold text-white truncate">{a.source}</p>
-                  <p className="text-xs text-white/55 mt-0.5">Detected {a.detectedAt} · {a.window}</p>
+                  <p className="text-xs text-white/55 mt-0.5">
+                    {!ws.single && <><TenantLink tenant={a.tenant} className="text-[#7fd0dc] hover:text-white" />{' · '}</>}Detected {a.detectedAt} · {a.window}
+                  </p>
                 </div>
                 <span className={`shrink-0 inline-flex items-center gap-1.5 px-2 py-1 rounded-[8px] text-[11px] font-medium ${km.chip}`}>
                   <KindIcon className="w-3 h-3" />
@@ -652,7 +717,7 @@ export default function IngestionAnomalies() {
                           <button
                             key={c}
                             onClick={() => resolve(a.id, c)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F] hover:border-[#2A96A8] hover:bg-[#e5f2f4] transition-colors"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F] hover:border-[#2A96A8] hover:bg-[#e5f2f4] transition-colors"
                           >
                             <CIcon className="w-3.5 h-3.5" />
                             {meta.label}
@@ -669,7 +734,7 @@ export default function IngestionAnomalies() {
                       <div className="flex-1" />
                       <button
                         onClick={() => reopen(a.id)}
-                        className="px-3 py-1.5 border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
+                        className="px-3 py-1.5 border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
                       >
                         Reopen
                       </button>
@@ -726,7 +791,7 @@ export default function IngestionAnomalies() {
                     <button
                       onClick={() => addNote(a.id)}
                       disabled={!noteText.trim()}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#2A96A8] text-white rounded-[8px] text-xs font-medium hover:bg-[#1e7d8f] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#2A96A8] text-white rounded-[8px] text-sm font-medium hover:bg-[#1e7d8f] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                     >
                       <Send className="w-3.5 h-3.5" />
                       Note
@@ -738,7 +803,7 @@ export default function IngestionAnomalies() {
               <div className="border-t border-[var(--stroke)] px-6 py-3.5 flex items-center justify-end shrink-0">
                 <button
                   onClick={() => setDetailId(null)}
-                  className="px-3.5 py-2 border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
+                  className="px-3.5 py-2 border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
                 >
                   Close
                 </button>
@@ -767,19 +832,5 @@ function MiniStat({ label, value, bad }: { label: string; value: string; bad?: b
       <p className="text-[10px] font-medium uppercase tracking-wide text-[#6b828c]">{label}</p>
       <p className={`text-sm font-semibold tabular-nums mt-0.5 ${bad ? 'text-[#b73520]' : 'text-[#092E3F]'}`}>{value}</p>
     </div>
-  );
-}
-
-function FilterBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      className={`px-2.5 py-1 rounded-[8px] text-xs font-medium capitalize transition-colors ${
-        active ? 'bg-white text-[#092E3F] shadow-[0px_1px_2px_0px_rgba(9,46,63,0.10)]' : 'text-[#092E3F]/55 hover:text-[#092E3F]/80'
-      }`}
-    >
-      {children}
-    </button>
   );
 }

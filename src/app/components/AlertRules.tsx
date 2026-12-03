@@ -13,6 +13,8 @@ import VersionAlignmentModal from './VersionAlignmentModal';
 import ValueDistributeModal from './ValueDistributeModal';
 import SzCommandCard from '../../imports/SzCommandCard2/SzCommandCard2';
 import MitreCoverageCard from './MitreCoverageCard';
+import { useWorkspace } from './WorkspaceContext';
+import { TENANTS } from './tenants';
 import {
   Search,
   Calendar,
@@ -157,7 +159,7 @@ const mockAlertRules: AlertRule[] = [
     attention: 'Alert rule requires configuration',
     action: 'Configure',
     dataEntryMode: 'fields',
-    targetClients: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google'],
+    targetClients: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok'],
     kqlQuery: `// List the AAD Object IDs of privileged accounts to monitor (Global Admins, Service Accounts, etc.)
 let privileged_ids = dynamic([]);
 // List hostnames of high-value assets - alerts are escalated when these are accessed
@@ -206,7 +208,7 @@ SigninLogs
     attention: 'Alert rule requires configuration',
     action: 'Configure',
     dataEntryMode: 'query-editor',
-    targetClients: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google'],
+    targetClients: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok'],
     kqlQuery: `// Replace these with the username or emails of your VIP users you wish to monitor for.
 let vips = dynamic([]);
 // Add users who are allowed to conduct these searches - this could be specific SOC team members
@@ -292,7 +294,7 @@ LAQueryLogs
     value: 'Medium',
     state: 'Enabled',
     clientsApplied: 14,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon', 'Tesla', 'Meta', 'Netflix', 'Spotify', 'Adobe', 'Oracle', 'SAP', 'Salesforce'],
+    clientNames: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok', 'New Balance', 'Asics', 'Converse', 'Vans', 'Fila', 'Umbro', 'Kappa', 'Mizuno', 'Diadora'],
     attention: 'Value Misalignment',
     action: 'Align Value',
     sourceTenantId: '5',
@@ -318,7 +320,7 @@ SecurityEvent
     value: 'Low',
     state: 'Enabled',
     clientsApplied: 9,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Tesla', 'Netflix', 'Adobe', 'SAP'],
+    clientNames: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok', 'Asics', 'Vans', 'Umbro', 'Mizuno'],
     attention: 'Low Value Alert',
     action: 'Disable',
   },
@@ -333,7 +335,7 @@ SecurityEvent
     value: 'High',
     state: 'Enabled',
     clientsApplied: 11,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon', 'Tesla', 'Meta', 'Netflix', 'Adobe', 'SAP'],
+    clientNames: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok', 'New Balance', 'Asics', 'Converse', 'Vans', 'Umbro', 'Mizuno'],
     attention: 'Update Available',
     action: 'Update',
   },
@@ -348,7 +350,7 @@ SecurityEvent
     value: 'High',
     state: 'Disabled',
     clientsApplied: 12,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon', 'Tesla', 'Meta', 'Netflix', 'Spotify', 'Adobe', 'Oracle'],
+    clientNames: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok', 'New Balance', 'Asics', 'Converse', 'Vans', 'Fila', 'Umbro', 'Kappa'],
     attention: 'High Value Alert',
     action: 'Enable',
     sourceTenantId: '1', // Nike
@@ -408,23 +410,23 @@ AzureActivity
     value: 'High',
     state: 'Enabled',
     clientsApplied: 10,
-    clientNames: ['Nike', 'Adidas', 'Microsoft', 'Google', 'Tesla', 'Netflix', 'Adobe', 'SAP', 'Salesforce', 'IBM'],
+    clientNames: ['Nike', 'Adidas', 'Under Armour', 'Reebok', 'Asics', 'Vans', 'Umbro', 'Mizuno', 'Diadora', 'Lotto'],
     attention: 'Value Misalignment',
     action: 'Align Value',
     secondaryAttentions: [
       { attention: 'Client Misalignment', action: 'Align Clients' },
     ],
     clientStates: {
-      Nike:       { enabled: true,  level: 'Level 1' },
-      Adidas:     { enabled: true,  level: 'Level 1' },
-      Microsoft:  { enabled: false, level: 'Level 2' },
-      Google:     { enabled: true,  level: 'Level 1' },
-      Tesla:      { enabled: false, level: 'Level 2' },
-      Netflix:    { enabled: true,  level: 'Level 1' },
-      Adobe:      { enabled: true,  level: 'Level 2' },
-      SAP:        { enabled: true,  level: 'Level 1' },
-      Salesforce: { enabled: false, level: 'Level 2' },
-      IBM:        { enabled: true,  level: 'Level 4' },
+      Nike: { enabled: true,  level: 'Level 1' },
+      Adidas: { enabled: true,  level: 'Level 1' },
+      'Under Armour': { enabled: false, level: 'Level 2' },
+      Reebok: { enabled: true,  level: 'Level 1' },
+      Asics: { enabled: false, level: 'Level 2' },
+      Vans: { enabled: true,  level: 'Level 1' },
+      Umbro: { enabled: true,  level: 'Level 2' },
+      Mizuno: { enabled: true,  level: 'Level 1' },
+      Diadora: { enabled: false, level: 'Level 2' },
+      Lotto: { enabled: true,  level: 'Level 4' },
     },
     sourceTenantId: '1',
     recommendedValue: 'High',
@@ -446,7 +448,7 @@ SecurityEvent
     value: 'High',
     state: 'Enabled',
     clientsApplied: 8,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Google', 'Tesla', 'Netflix', 'Microsoft', 'Amazon'],
+    clientNames: ['Nike', 'Adidas', 'Puma', 'Reebok', 'Asics', 'Vans', 'Under Armour', 'New Balance'],
     attention: 'Client Misalignment',
     action: 'Align Clients',
     secondaryAttentions: [
@@ -454,14 +456,14 @@ SecurityEvent
     ],
     sourceTenantId: '1',
     clientStates: {
-      Nike:      { enabled: true,  level: 'Level 1' },
-      Adidas:    { enabled: true,  level: 'Level 1' },
-      Apple:     { enabled: false, level: 'Level 2' },
-      Google:    { enabled: true,  level: 'Level 1' },
-      Tesla:     { enabled: false, level: 'Level 2' },
-      Netflix:   { enabled: true,  level: 'Level 1' },
-      Microsoft: { enabled: false, level: 'Level 2' },
-      Amazon:    { enabled: true,  level: 'Level 3' },
+      Nike: { enabled: true,  level: 'Level 1' },
+      Adidas: { enabled: true,  level: 'Level 1' },
+      Puma: { enabled: false, level: 'Level 2' },
+      Reebok: { enabled: true,  level: 'Level 1' },
+      Asics: { enabled: false, level: 'Level 2' },
+      Vans: { enabled: true,  level: 'Level 1' },
+      'Under Armour': { enabled: false, level: 'Level 2' },
+      'New Balance': { enabled: true,  level: 'Level 3' },
     },
     valueExplanation: 'High gain alert that effectively detects brute force attacks with minimal false positives. Low operational cost due to efficient log correlation. Essential for protecting against credential-based attacks.',
     kqlQuery: `// Detect brute force attacks
@@ -493,7 +495,7 @@ SigninLogs
     value: 'High',
     state: 'Disabled',
     clientsApplied: 10,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon', 'Tesla', 'Meta', 'Netflix', 'Spotify'],
+    clientNames: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok', 'New Balance', 'Asics', 'Converse', 'Vans', 'Fila'],
     attention: 'Version Misalignment',
     action: 'Align Version',
     sourceTenantId: '1' // Nike
@@ -508,10 +510,10 @@ SigninLogs
     value: 'High',
     state: 'Disabled',
     clientsApplied: 7,
-    clientNames: ['Microsoft', 'Google', 'Amazon', 'Tesla', 'Meta', 'Netflix', 'Spotify'],
+    clientNames: ['Under Armour', 'Reebok', 'New Balance', 'Asics', 'Converse', 'Vans', 'Fila'],
     attention: 'Disable Aligned',
     action: 'Disable',
-    sourceTenantId: '3' // Apple
+    sourceTenantId: '3' // Puma
   },
   {
     id: '7',
@@ -523,7 +525,7 @@ SigninLogs
     value: 'High',
     state: 'Disabled',
     clientsApplied: 11,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon', 'Tesla', 'Meta', 'Netflix', 'Spotify', 'Adobe'],
+    clientNames: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok', 'New Balance', 'Asics', 'Converse', 'Vans', 'Fila', 'Umbro'],
     attention: 'Version Misalignment',
     action: 'Align Version',
     sourceTenantId: '2' // Adidas
@@ -538,7 +540,7 @@ SigninLogs
     value: 'High',
     state: 'Enabled',
     clientsApplied: 14,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon', 'Tesla', 'Meta', 'Netflix', 'Spotify', 'Adobe', 'Oracle', 'SAP', 'Salesforce'],
+    clientNames: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok', 'New Balance', 'Asics', 'Converse', 'Vans', 'Fila', 'Umbro', 'Kappa', 'Mizuno', 'Diadora'],
     attention: 'High Value Alert',
     action: 'Disable'
   },
@@ -552,16 +554,16 @@ SigninLogs
     value: 'High',
     state: 'Enabled',
     clientsApplied: 6,
-    clientNames: ['Nike', 'Apple', 'Google', 'Amazon', 'Tesla', 'Netflix'],
+    clientNames: ['Nike', 'Puma', 'Reebok', 'New Balance', 'Asics', 'Vans'],
     attention: 'Client Misalignment',
     action: 'Align Clients',
     clientStates: {
-      Nike:    { enabled: true,  level: 'Level 1' },
-      Apple:   { enabled: false, level: 'Level 2' },
-      Google:  { enabled: true,  level: 'Level 1' },
-      Amazon:  { enabled: false, level: 'Level 3' },
-      Tesla:   { enabled: true,  level: 'Level 2' },
-      Netflix: { enabled: false, level: 'Level 1' },
+      Nike: { enabled: true,  level: 'Level 1' },
+      Puma: { enabled: false, level: 'Level 2' },
+      Reebok: { enabled: true,  level: 'Level 1' },
+      'New Balance': { enabled: false, level: 'Level 3' },
+      Asics: { enabled: true,  level: 'Level 2' },
+      Vans: { enabled: false, level: 'Level 1' },
     },
   },
   {
@@ -574,7 +576,7 @@ SigninLogs
     value: 'High',
     state: 'Enabled',
     clientsApplied: 9,
-    clientNames: ['Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon', 'Meta', 'Netflix', 'Adobe', 'Oracle'],
+    clientNames: ['Adidas', 'Puma', 'Under Armour', 'Reebok', 'New Balance', 'Converse', 'Vans', 'Umbro', 'Kappa'],
     attention: 'High Value Alert',
     action: 'Disable'
   },
@@ -588,7 +590,7 @@ SigninLogs
     value: 'High',
     state: 'Disabled',
     clientsApplied: 13,
-    clientNames: ['Nike', 'Adidas', 'Apple', 'Microsoft', 'Google', 'Amazon', 'Tesla', 'Meta', 'Netflix', 'Spotify', 'Adobe', 'Oracle', 'SAP'],
+    clientNames: ['Nike', 'Adidas', 'Puma', 'Under Armour', 'Reebok', 'New Balance', 'Asics', 'Converse', 'Vans', 'Fila', 'Umbro', 'Kappa', 'Mizuno'],
     attention: 'High Value Alert',
     action: 'Enable'
   },
@@ -602,7 +604,7 @@ SigninLogs
     value: 'Medium',
     state: 'Enabled',
     clientsApplied: 4,
-    clientNames: ['Nike', 'Google', 'Tesla', 'Netflix'],
+    clientNames: ['Nike', 'Reebok', 'Asics', 'Vans'],
     attention: 'Medium Value Alert',
     action: 'Disable'
   }
@@ -768,33 +770,88 @@ const mockSentinelRules: AlertRule[] = [
   }
 ];
 
-// Mock clients data for applying rules
-const mockClients = [
-  { id: '1', name: 'Nike' },
-  { id: '2', name: 'Adidas' },
-  { id: '3', name: 'Apple' },
-  { id: '4', name: 'Microsoft' },
-  { id: '5', name: 'Google' },
-  { id: '6', name: 'Amazon' },
-  { id: '7', name: 'Tesla' },
-  { id: '8', name: 'Meta' },
-  { id: '9', name: 'Netflix' },
-  { id: '10', name: 'Spotify' },
-  { id: '11', name: 'Adobe' },
-  { id: '12', name: 'Oracle' },
-  { id: '13', name: 'SAP' },
-  { id: '14', name: 'Salesforce' },
-  { id: '15', name: 'IBM' }
-];
+// Mock clients data for applying rules. Built from the one tenant list so the
+// baseline picker and the apply modal offer the same sixty customers as the
+// sidebar; ids follow list order, which is what sourceTenantId refers to.
+const mockClients = TENANTS.map((name, i) => ({ id: String(i + 1), name }));
+
+// ─── Single-tenant view ──────────────────────────────────────────────────────
+//
+// Single-tenant view is a separate product: a company running Seculyze on its
+// own workspace, with no other tenants and no idea any exist. The switch only
+// lets both be designed in one prototype. So a row here is simply "your rule"
+// — the tenant's own state where the data has one, the rule's state otherwise
+// — and everything that only means something across tenants (baselines,
+// distribution, drift between workspaces) is gone rather than reworded.
+
+type AttentionPair = { attention: AlertRule['attention']; action: AlertRule['action'] };
+
+const CROSS_TENANT_ATTENTIONS = new Set<string>([
+  'Client Misalignment', 'Disable Aligned', 'New Rule', 'Version Misalignment', 'Value Misalignment',
+]);
+const CROSS_TENANT_ACTIONS = new Set<string>([
+  'Align', 'Distribute', 'Align Version', 'Align Value', 'Align Clients', 'Set Value & Distribute',
+]);
+
+const valueAttention = (value: AlertRule['value']): AlertRule['attention'] =>
+  value === 'High' ? 'High Value Alert' : value === 'Medium' ? 'Medium Value Alert' : 'Low Value Alert';
+
+const asTenantRule = (rule: AlertRule, tenant: string): AlertRule | null => {
+  const deployed = rule.clientNames?.includes(tenant) ?? false;
+  const targeted = rule.targetClients?.includes(tenant) ?? false;
+  // On no workspace yet (a prerequisite or catalog rule) — as much this
+  // workspace's to act on as any.
+  const unassigned = rule.clientsApplied === 0 && !rule.targetClients;
+  if (!deployed && !targeted && !unassigned && !rule.isNewlyImported) return null;
+
+  const own = rule.clientStates?.[tenant];
+  const state: AlertRule['state'] = own ? (own.enabled ? 'Enabled' : 'Disabled') : rule.state;
+  const flip: AlertRule['action'] = state === 'Enabled' ? 'Disable' : 'Enable';
+
+  const queue = getAttentionQueue(rule)
+    .filter(pair => !CROSS_TENANT_ATTENTIONS.has(pair.attention) && !CROSS_TENANT_ACTIONS.has(pair.action))
+    // An enable/disable recommendation follows this workspace's own state,
+    // which can differ from the rule's state across the book.
+    .map<AttentionPair>(pair => own && (pair.action === 'Enable' || pair.action === 'Disable')
+      ? { attention: pair.attention, action: flip }
+      : pair);
+  if (queue.length === 0) queue.push({ attention: valueAttention(rule.value), action: flip });
+
+  return {
+    ...rule,
+    state,
+    attention: queue[0].attention,
+    action: queue[0].action,
+    secondaryAttentions: queue.length > 1 ? queue.slice(1) : undefined,
+  };
+};
+
+// Dismissals live in one store for both views. In single view only the entries
+// that cover this workspace exist, and each simply reads as "dismissed" — the
+// scope (all tenants vs. some) is an MSSP idea.
+const dismissalsForTenant = (rd: RuleDismissals | undefined, tenant: string): RuleDismissals | undefined => {
+  if (!rd) return rd;
+  return {
+    entries: rd.entries
+      .filter(e => e.scope === 'global' || (e.tenants ?? []).includes(tenant))
+      .map(e => ({ ...e, scope: 'global' as const, tenants: undefined })),
+  };
+};
 
 const ITEMS_PER_PAGE = 10;
 
 const DIST_SOURCE_KEY = 'seculyze-distribution-source-v1';
 
 export default function AlertRules() {
-  // Distribution source — persisted to localStorage
+  const ws = useWorkspace();
+  // Distribution source — persisted to localStorage. A name saved before the
+  // tenant list changed (Apple, Google…) is no longer a workspace, so it reads
+  // as "none chosen" instead of a baseline nobody can find.
   const [distributionSource, setDistributionSource] = useState<string | null>(() => {
-    try { return localStorage.getItem(DIST_SOURCE_KEY); } catch { return null; }
+    try {
+      const saved = localStorage.getItem(DIST_SOURCE_KEY);
+      return saved && TENANTS.includes(saved) ? saved : null;
+    } catch { return null; }
   });
   const [pendingSourceChange, setPendingSourceChange] = useState<string | null>(null);
   const [isSourceDropdownOpen, setIsSourceDropdownOpen] = useState(false);
@@ -812,6 +869,21 @@ export default function AlertRules() {
   const [pageSize, setPageSize] = useState(ITEMS_PER_PAGE);
   const [selectedRule, setSelectedRule] = useState<AlertRule | null>(null);
   const [alertRules, setAlertRules] = useState<AlertRule[]>(mockAlertRules);
+  // What the page shows and counts: every rule across the book, or only the
+  // rules in this tenant's workspace as that tenant's copy. Writes still go to
+  // alertRules by id.
+  const rules = useMemo(
+    () => ws.single && ws.tenant
+      ? alertRules
+          .map(r => asTenantRule(r, ws.tenant!))
+          .filter((r): r is AlertRule => r !== null)
+      : alertRules,
+    [alertRules, ws.single, ws.tenant],
+  );
+  // Async work (the baseline sync) reads this, so a sync that finishes after
+  // the switch to single view doesn't toast an MSSP-only message there.
+  const singleRef = useRef(ws.single);
+  singleRef.current = ws.single;
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Distribution workflow
@@ -842,7 +914,7 @@ export default function AlertRules() {
   // "Rule Overview" link in every action panel header)
   const backToOverview = (ruleId: string, closePanel: () => void) => {
     closePanel();
-    const original = alertRules.find(r => r.id === ruleId);
+    const original = rules.find(r => r.id === ruleId);
     if (original) setSelectedRule(original);
   };
 
@@ -860,7 +932,7 @@ export default function AlertRules() {
       setVersionAlignmentModalRule(effective);
     } else if (pair.action === 'Set Value & Distribute') {
       setValueDistributeModalRule(effective);
-    } else if (pair.attention === 'Client Misalignment') {
+    } else if (pair.attention === 'Client Misalignment' && !ws.single) {
       setClientMisalignmentRule(effective);
     } else if (pair.action === 'Enable' || pair.action === 'Disable' || pair.action === 'Update') {
       setActionSidebarRule(effective);
@@ -879,6 +951,11 @@ export default function AlertRules() {
       return {};
     }
   });
+  const dismissalsFor = (ruleId: string) =>
+    ws.single && ws.tenant ? dismissalsForTenant(allDismissals[ruleId], ws.tenant) : allDismissals[ruleId];
+  const visibleDismissals: Record<string, RuleDismissals> = ws.single && ws.tenant
+    ? Object.fromEntries(Object.entries(allDismissals).map(([id, rd]) => [id, dismissalsForTenant(rd, ws.tenant!)!]))
+    : allDismissals;
   const [showDismissed, setShowDismissed] = useState(false);
   const [dismissModalRule, setDismissModalRule] = useState<AlertRule | null>(null);
   const [dismissModalInitialTab, setDismissModalInitialTab] = useState<'dismiss' | 'restore' | 'history'>('dismiss');
@@ -916,7 +993,7 @@ export default function AlertRules() {
 
     setDistributionSource(tenantName);
     try { localStorage.setItem(DIST_SOURCE_KEY, tenantName); } catch {}
-    toast.success(`${tenantName} synced — ${mockAlertRules.length} alert rules loaded`);
+    if (!singleRef.current) toast.success(`${tenantName} synced — ${mockAlertRules.length} alert rules loaded`);
     setIsSyncing(false);
     setSyncingTenant(null);
   };
@@ -927,6 +1004,14 @@ export default function AlertRules() {
   };
 
   const handleDismissRule = (ruleId: string, entry: DismissalEntry) => {
+    // Single view dismisses for this workspace only, so it never hides a
+    // recommendation in the MSSP view of the same prototype.
+    if (ws.single && ws.tenant) {
+      const existing = allDismissals[ruleId] ?? { entries: [] };
+      saveDismissals({ ...allDismissals, [ruleId]: { entries: [...existing.entries, { ...entry, scope: 'per-tenant', tenants: [ws.tenant] }] } });
+      toast.success('Recommendation dismissed');
+      return;
+    }
     const existing = allDismissals[ruleId] ?? { entries: [] };
     saveDismissals({ ...allDismissals, [ruleId]: { entries: [...existing.entries, entry] } });
     const scopeLabel = entry.scope === 'global' ? 'all tenants' : `${entry.tenants?.length} tenant(s)`;
@@ -937,6 +1022,21 @@ export default function AlertRules() {
     const existing = allDismissals[ruleId];
     if (!existing) return;
     const now = new Date().toISOString();
+    // Single view restores whatever covers this workspace, whatever the scope
+    // the modal reports — it only ever sees those entries as plain dismissals.
+    if (ws.single && ws.tenant) {
+      const t = ws.tenant;
+      const updated = existing.entries.map(e => {
+        if (e.restoredBy) return e;
+        if (e.scope === 'global') return { ...e, restoredBy: 'John Doe', restoredAt: now };
+        if (!(e.tenants ?? []).includes(t)) return e;
+        const rest = (e.tenants ?? []).filter(x => x !== t);
+        return rest.length === 0 ? { ...e, restoredBy: 'John Doe', restoredAt: now } : { ...e, tenants: rest };
+      });
+      saveDismissals({ ...allDismissals, [ruleId]: { entries: updated } });
+      toast.success('Recommendation restored');
+      return;
+    }
     const updated = existing.entries.map(e => {
       if (e.restoredBy) return e;
       if (scope === 'global' && e.scope === 'global') return { ...e, restoredBy: 'John Doe', restoredAt: now };
@@ -1059,14 +1159,14 @@ export default function AlertRules() {
   // Calculate attention count — a rule counts if ANY of its queued attentions matches
   const ATTENTION_FILTER_SET = ['High Value Alert', 'Low Value Alert', 'Update Available', 'Version Misalignment', 'Disable Aligned', 'New Rule', 'Client Misalignment'];
   const attentionCount = useMemo(() => {
-    return alertRules.filter(rule =>
+    return rules.filter(rule =>
       getAttentionQueue(rule).some(q => ATTENTION_FILTER_SET.includes(q.attention))
     ).length;
-  }, [alertRules]);
+  }, [rules]);
 
   const totalAttentionItems = useMemo(() => {
-    return alertRules.filter(rule => rule.attention === 'High Value Alert').length;
-  }, [alertRules]);
+    return rules.filter(rule => rule.attention === 'High Value Alert').length;
+  }, [rules]);
   
   const newlyImportedCount = useMemo(() => {
     return alertRules.filter(rule => rule.isNewlyImported === true).length;
@@ -1074,9 +1174,10 @@ export default function AlertRules() {
 
   // Filter data
   const filteredRules = useMemo(() => {
-    return alertRules.filter(rule => {
-      // Hide globally dismissed rules unless user toggled "show dismissed"
-      if (!showDismissed && isGloballyDismissed(allDismissals[rule.id])) return false;
+    return rules.filter(rule => {
+      // Hide globally dismissed rules unless user toggled "show dismissed" —
+      // in a workspace, a dismissal for this tenant hides it the same way
+      if (!showDismissed && isGloballyDismissed(dismissalsFor(rule.id))) return false;
 
       const matchesSearch = rule.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           rule.author.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -1099,7 +1200,7 @@ export default function AlertRules() {
 
       return matchesSearch && matchesState && matchesValue && matchesAuthor && matchesAttention && matchesNewlyImported && matchesCardFilter && matchesMitreFilter;
     });
-  }, [alertRules, searchQuery, selectedFilters, cardFilter, mitreFilter, allDismissals, showDismissed]);
+  }, [rules, searchQuery, selectedFilters, cardFilter, mitreFilter, allDismissals, showDismissed, ws.single, ws.tenant]);
 
   // Sort data
   const sortedRules = useMemo(() => {
@@ -1262,7 +1363,7 @@ export default function AlertRules() {
     'Client Misalignment',
     'Version Misalignment',
     'Disable Aligned'
-  ];
+  ].filter(a => !(ws.single && CROSS_TENANT_ATTENTIONS.has(a)));
 
   const dateFilterOptions = ['All time', 'Last 24 hours', 'Last 7 days', 'Last 30 days', 'Last 90 days', 'Last 6 months', 'Last year'];
 
@@ -1321,6 +1422,23 @@ export default function AlertRules() {
     setSelectedRules([]);
   };
   
+  // Single view has one workspace, so there is nothing to pick — Apply puts
+  // the imported rules straight into it.
+  const handleApplyToTenant = () => {
+    if (!ws.tenant) return;
+    const t = ws.tenant;
+    const count = alertRules.filter(r => r.isNewlyImported).length;
+    setAlertRules(prevRules =>
+      prevRules.map(rule => {
+        if (!rule.isNewlyImported) return rule;
+        const names = rule.clientNames?.includes(t) ? rule.clientNames : [...(rule.clientNames ?? []), t];
+        return { ...rule, isNewlyImported: false, clientNames: names, clientsApplied: names.length };
+      })
+    );
+    toast.success(`Applied ${count} rule${count !== 1 ? 's' : ''}`);
+    setSelectedFilters(prev => ({ ...prev, newlyImported: false }));
+  };
+
   const handleDismissNewlyImported = () => {
     // Remove the newly imported flag from all rules
     setAlertRules(prevRules => 
@@ -1384,11 +1502,12 @@ export default function AlertRules() {
             <div className="flex items-center gap-4">
               <div className="text-xs text-[#092E3F]/60 flex items-center gap-2">
                 <RotateCw className="w-3.5 h-3.5" />
-                Auto-synced from Sentinel workspaces
+                {ws.single ? 'Auto-synced from Microsoft Sentinel' : 'Auto-synced from Sentinel workspaces'}
               </div>
 
-              {/* Distribution Source Dropdown */}
-              {distributionSource && (
+              {/* Distribution Source Dropdown — choosing what every tenant is
+                  aligned to is a fleet decision, so it lives in All clients */}
+              {distributionSource && !ws.single && (
                 <div className="relative">
                   <button
                     onClick={() => setIsSourceDropdownOpen(v => !v)}
@@ -1459,7 +1578,7 @@ export default function AlertRules() {
           </div>
 
           {/* Workflow breadcrumb */}
-          {distributionSource && (
+          {!ws.single && distributionSource && (
             <p className="text-xs text-[#092E3F]/40">
               <span className="font-medium text-[#092E3F]/60">Workflow:</span>
               {' '}Set a baseline tenant → Review deviations from the baseline → Align tenants back to the baseline
@@ -1468,7 +1587,7 @@ export default function AlertRules() {
         </div>
 
         {/* Empty state — no distribution source selected */}
-        {!distributionSource && !isSyncing && (
+        {!distributionSource && !isSyncing && !ws.single && (
           <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
             <div className="w-20 h-20 rounded-[8px] bg-[#2A96A8]/10 flex items-center justify-center mb-6">
               <Building2 className="w-10 h-10 text-[#2A96A8]" />
@@ -1514,7 +1633,7 @@ export default function AlertRules() {
         )}
 
         {/* Syncing loading screen */}
-        {isSyncing && syncingTenant && (
+        {isSyncing && syncingTenant && !ws.single && (
           <div className="flex flex-col items-center justify-center min-h-[60vh] text-center select-none">
             <div className="relative w-20 h-20 mb-8">
               <div className="absolute inset-0 rounded-[8px] bg-[#2A96A8]/20 animate-ping" style={{ animationDuration: '1.4s' }} />
@@ -1551,7 +1670,7 @@ export default function AlertRules() {
         )}
 
         {/* Confirmation modal for changing distribution source */}
-        {pendingSourceChange && (
+        {pendingSourceChange && !ws.single && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
             <div className="bg-white rounded-[8px] shadow-2xl w-full max-w-md mx-4 overflow-hidden">
               <div className="bg-amber-50 border-b border-amber-100 px-6 py-5">
@@ -1610,19 +1729,20 @@ export default function AlertRules() {
           </div>
         )}
 
-        {/* Main content — only shown when a distribution source is selected */}
-        {distributionSource && (<>
+        {/* Main content — only shown when a distribution source is selected.
+            A workspace shows its own rules whether or not a baseline is set. */}
+        {(distributionSource || ws.single) && (<>
 
         {/* Stats Cards */}
         <div className="flex gap-4 mb-6 items-stretch">
           {/* Alert Rules Score */}
           <div className="shrink-0">
             <SzCommandCard
-              enabled={alertRules.filter(r => r.state === 'Enabled').length}
-              total={alertRules.length}
-              updateCount={alertRules.filter(r => getAttentionQueue(r).some(q => q.action === 'Update')).length}
-              enableCount={alertRules.filter(r => r.state === 'Disabled' && getAttentionQueue(r).some(q => q.action === 'Enable')).length}
-              disableCount={alertRules.filter(r => getAttentionQueue(r).some(q => q.action === 'Disable')).length}
+              enabled={rules.filter(r => r.state === 'Enabled').length}
+              total={rules.length}
+              updateCount={rules.filter(r => getAttentionQueue(r).some(q => q.action === 'Update')).length}
+              enableCount={rules.filter(r => r.state === 'Disabled' && getAttentionQueue(r).some(q => q.action === 'Enable')).length}
+              disableCount={rules.filter(r => getAttentionQueue(r).some(q => q.action === 'Disable')).length}
               onUpdateClick={() => {
                 if (cardFilter === 'update') {
                   setCardFilter(null);
@@ -1667,7 +1787,7 @@ export default function AlertRules() {
                 } else {
                   setSelectedFilters(prev => ({
                     ...prev,
-                    attention: ['High Value Alert', 'Low Value Alert', 'Update Available', 'Version Misalignment', 'Disable Aligned', 'New Rule', 'Client Misalignment']
+                    attention: ATTENTION_FILTER_SET.filter(a => !(ws.single && CROSS_TENANT_ATTENTIONS.has(a)))
                   }));
                   toast.success('Showing all items needing attention');
                 }
@@ -1693,7 +1813,7 @@ export default function AlertRules() {
           {/* MITRE Coverage */}
           <div className="flex-1 min-w-0">
             <MitreCoverageCard
-              rules={alertRules}
+              rules={rules}
               activeMitre={mitreFilter}
               onMitreClick={(mitre) => {
                 if (mitreFilter === mitre) {
@@ -1776,7 +1896,9 @@ export default function AlertRules() {
                     {newlyImportedCount} Newly Imported Rule{newlyImportedCount > 1 ? 's' : ''}
                   </h3>
                   <p className="text-xs text-[#092E3F]/60 mt-0.5">
-                    Review and apply these rules to your clients, or dismiss to move them to the general list
+                    {ws.single
+                      ? 'Review and apply these rules, or dismiss to move them to the general list'
+                      : 'Review and apply these rules to your clients, or dismiss to move them to the general list'}
                   </p>
                 </div>
               </div>
@@ -1788,18 +1910,19 @@ export default function AlertRules() {
                   Dismiss
                 </button>
                 <button
-                  onClick={handleApplyToClients}
+                  onClick={ws.single ? handleApplyToTenant : handleApplyToClients}
                   className="px-4 py-2 bg-[#2A96A8] text-white text-sm font-medium rounded-[8px] hover:bg-[#2A96A8]/90 transition-all"
                 >
-                  Apply to Clients
+                  {ws.single ? 'Apply' : 'Apply to Clients'}
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Distribution Action Bar */}
-        {selectedRules.length > 0 && (
+        {/* Distribution Action Bar — distributing is from one tenant to the
+            others, which has no meaning inside a single workspace */}
+        {selectedRules.length > 0 && !ws.single && (
           <div className="mb-6 bg-gradient-to-r from-[#2A96A8]/10 to-blue-50 border border-[#2A96A8]/30 rounded-[8px] p-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -2201,7 +2324,7 @@ export default function AlertRules() {
                       <p className="text-xs uppercase tracking-wider text-[#092E3F]/50">Toggle Columns</p>
                     </div>
                     <div className="p-2 space-y-1">
-                      {Object.entries(visibleColumns).map(([key, value]) => (
+                      {Object.entries(visibleColumns).filter(([key]) => !(ws.single && key === 'clientsApplied')).map(([key, value]) => (
                         <label
                           key={key}
                           className="flex items-center gap-3 px-2 py-2 hover:bg-gray-50 rounded-[8px] cursor-pointer transition-colors"
@@ -2245,7 +2368,7 @@ export default function AlertRules() {
             {/* Action Buttons */}
             <div className="ml-auto flex items-center gap-2">
               {/* Dismissal log button — shows badge when active dismissals exist */}
-              {Object.values(allDismissals).some(rd => rd.entries.some(e => !e.restoredBy)) && (
+              {Object.values(visibleDismissals).some(rd => rd.entries.some(e => !e.restoredBy)) && (
                 <button
                   onClick={() => setIsDismissalLogOpen(true)}
                   className="flex items-center gap-1.5 px-3 py-[10px] bg-white hover:border-[#2A96A8] border border-[var(--stroke)] rounded-[8px] transition-all text-xs text-[#092E3F]"
@@ -2254,7 +2377,7 @@ export default function AlertRules() {
                   <BellOff className="w-3.5 h-3.5 text-[#6b828c]" />
                   <span>Dismissal Log</span>
                   <span className="px-1.5 py-0.5 bg-amber-400 text-[#092E3F] text-[10px] font-bold rounded-[8px]">
-                    {Object.values(allDismissals).reduce((sum, rd) => sum + rd.entries.filter(e => !e.restoredBy).length, 0)}
+                    {Object.values(visibleDismissals).reduce((sum, rd) => sum + rd.entries.filter(e => !e.restoredBy).length, 0)}
                   </span>
                 </button>
               )}
@@ -2282,7 +2405,7 @@ export default function AlertRules() {
 
           {/* The row count moved into the pagination bar; only the selection
               count still belongs above the table. */}
-          {selectedRules.length > 0 && (
+          {selectedRules.length > 0 && !ws.single && (
             <p className="text-xs text-[#2A96A8] text-right">{selectedRules.length} selected</p>
           )}
         </div>
@@ -2293,6 +2416,8 @@ export default function AlertRules() {
             <table className="w-full border-collapse">
               <thead className={TABLE_HEAD}>
                 <tr>
+                  {/* Selection only feeds distribution, so a workspace has no use for it */}
+                  {!ws.single && (
                   <th className={`${TABLE_TH} w-12`}>
                     <input
                       type="checkbox"
@@ -2301,6 +2426,7 @@ export default function AlertRules() {
                       className="w-4 h-4 rounded-[4px] border-2 border-gray-300 text-[#2A96A8] focus:ring-[#2A96A8] focus:ring-offset-0 cursor-pointer"
                     />
                   </th>
+                  )}
                   {visibleColumns.name && (
                     <th 
                       className={`${TABLE_TH} ${TABLE_TH_INTERACTIVE}`}
@@ -2430,7 +2556,7 @@ export default function AlertRules() {
                       </div>
                     </th>
                   )}
-                  {visibleColumns.clientsApplied && (
+                  {visibleColumns.clientsApplied && !ws.single && (
                     <th 
                       className={`${TABLE_TH} ${TABLE_TH_INTERACTIVE}`}
                       style={{ width: `${columnWidths.clientsApplied}px`, minWidth: `${columnWidths.clientsApplied}px`, maxWidth: `${columnWidths.clientsApplied}px` }}
@@ -2488,6 +2614,7 @@ export default function AlertRules() {
                       setSelectedRule(rule);
                     }}
                   >
+                    {!ws.single && (
                     <td className={TABLE_TD} onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
@@ -2496,6 +2623,7 @@ export default function AlertRules() {
                         className="w-4 h-4 rounded-[4px] border-2 border-gray-300 text-[#2A96A8] focus:ring-[#2A96A8] focus:ring-offset-0 cursor-pointer"
                       />
                     </td>
+                    )}
                     {visibleColumns.name && (
                       <td className={TABLE_TD}>
                         <div className="flex flex-col gap-1.5">
@@ -2618,7 +2746,7 @@ export default function AlertRules() {
                         </span>
                       </td>
                     )}
-                    {visibleColumns.clientsApplied && (
+                    {visibleColumns.clientsApplied && !ws.single && (
                       <td className={TABLE_TD}>
                         <TooltipProvider>
                           <Tooltip>
@@ -2653,7 +2781,7 @@ export default function AlertRules() {
                       <td className="px-4 py-3 bg-[#f8fdfe]">
                         <div className="flex flex-col items-end gap-1">
                           {(() => {
-                            const rd = allDismissals[rule.id];
+                            const rd = dismissalsFor(rule.id);
                             const globallyDismissed = isGloballyDismissed(rd);
                             const partialTenants = dismissedTenants(rd);
                             return (
@@ -2670,8 +2798,8 @@ export default function AlertRules() {
                                     <span className="flex items-center gap-1 text-[10px] text-[#6b828c]">
                                       <BellOff className="w-2.5 h-2.5 shrink-0" />
                                       <span>
-                                        {latest.scope === 'global' ? 'All tenants' : `${latest.tenants?.length} tenant${(latest.tenants?.length ?? 0) !== 1 ? 's' : ''}`}
-                                        {' · '}{latest.by}{' · '}{ago}
+                                        {!ws.single && <>{latest.scope === 'global' ? 'All tenants' : `${latest.tenants?.length} tenant${(latest.tenants?.length ?? 0) !== 1 ? 's' : ''}`}{' · '}</>}
+                                        {latest.by}{' · '}{ago}
                                       </span>
                                     </span>
                                   );
@@ -2826,7 +2954,7 @@ export default function AlertRules() {
                                   onClick={(e) => { e.stopPropagation(); setOpenOverflowMenu(null); }}
                                 />
                                 <div className="absolute right-0 top-full mt-1 w-48 bg-white rounded-[8px] shadow-xl border border-[var(--stroke)] py-1 z-50">
-                                  {!isGloballyDismissed(allDismissals[rule.id]) && (
+                                  {!isGloballyDismissed(dismissalsFor(rule.id)) && (
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
@@ -2840,7 +2968,7 @@ export default function AlertRules() {
                                       Dismiss recommendation
                                     </button>
                                   )}
-                                  {(isGloballyDismissed(allDismissals[rule.id]) || dismissedTenants(allDismissals[rule.id]).length > 0) && (
+                                  {(isGloballyDismissed(dismissalsFor(rule.id)) || dismissedTenants(dismissalsFor(rule.id)).length > 0) && (
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
@@ -2930,7 +3058,7 @@ export default function AlertRules() {
       {/* Global dismissal log panel */}
       {isDismissalLogOpen && (
         <DismissalLogPanel
-          allDismissals={allDismissals}
+          allDismissals={visibleDismissals}
           ruleNames={Object.fromEntries(alertRules.map(r => [r.id, r.name]))}
           onRestore={(ruleId, scope, tenants) => handleRestoreRule(ruleId, scope, tenants)}
           onClose={() => setIsDismissalLogOpen(false)}
@@ -2941,8 +3069,8 @@ export default function AlertRules() {
       {dismissModalRule && (
         <DismissRuleModal
           ruleName={dismissModalRule.name}
-          tenants={dismissModalRule.targetClients ?? dismissModalRule.clientNames ?? []}
-          dismissals={allDismissals[dismissModalRule.id]}
+          tenants={ws.single ? [] : (dismissModalRule.targetClients ?? dismissModalRule.clientNames ?? [])}
+          dismissals={dismissalsFor(dismissModalRule.id)}
           currentUser="John Doe"
           initialTab={dismissModalInitialTab}
           onDismiss={(entry) => handleDismissRule(dismissModalRule.id, entry)}
@@ -3035,6 +3163,18 @@ export default function AlertRules() {
             const r = actionSidebarRule;
             setAlertRules(prev => prev.map(rule => {
               if (rule.id !== r.id) return rule;
+              // In single view, Enable/Disable changes this workspace's own
+              // state only; the row's recommendation is re-derived from it.
+              if (ws.single && ws.tenant && (r.action === 'Enable' || r.action === 'Disable')) {
+                const prevOwn = rule.clientStates?.[ws.tenant];
+                return {
+                  ...rule,
+                  clientStates: {
+                    ...rule.clientStates,
+                    [ws.tenant]: { level: prevOwn?.level ?? 'Level 1', enabled: r.action === 'Enable' },
+                  },
+                };
+              }
               // The pair that was acted on (r carries the chosen attention/action)
               const acted = { attention: r.attention, action: r.action };
               if (r.action === 'Enable') {

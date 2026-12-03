@@ -7,6 +7,11 @@ import {
 } from 'lucide-react';
 import { TABLE_SHELL_OPEN, GRID_HEAD, GRID_ROW, GRID_BODY, GRID_SCROLL } from './tableStyles';
 import Pagination from './Pagination';
+import { useScoped, useWorkspace } from './WorkspaceContext';
+import { TENANTS, someTenants } from './tenants';
+import { ListTitle, SearchBox } from './Toolbar';
+import Switch from './Switch';
+import { HOME_TENANT, unit, tenantScale, tenantsIn, tenantsLabel, TenantSelect, TenantLink } from './costTenants';
 
 // ─── Data model ───────────────────────────────────────────────────────────────
 // Prototype only. An alternative take on Ingestion Anomalies: instead of a list
@@ -23,6 +28,7 @@ const HOURS = 24;
 
 interface HourSource {
   id: string;
+  tenant: string;         // the workspace an automatic stop would cut
   name: string;
   icon: SourceIcon;
   // Expected MB for each hour, not one flat number — ingestion has a daily
@@ -44,51 +50,91 @@ function day(baseMb: number, seed: number, bend?: (v: number, h: number) => numb
   });
 }
 
-const SOURCES: HourSource[] = [
-  {
-    id: 'sec', name: 'SecurityEvent', icon: 'monitor-check', baseline: day(9600, 0),
-    hours: day(9600, 0), autoStop: false, stoppedAt: null,
-  },
+// One workspace's sources: a daily volume, and the bend that makes it
+// anomalous today. The home tenant gets every bend exactly as written.
+interface Template {
+  id: string;
+  name: string;
+  icon: SourceIcon;
+  baseMb: number;
+  seed: number;
+  bend?: (v: number, h: number) => number;
+  autoStop: boolean;
+  stoppedAt: string | null;
+}
+
+const TEMPLATES: Template[] = [
+  { id: 'sec', name: 'SecurityEvent', icon: 'monitor-check', baseMb: 9600, seed: 0, autoStop: false, stoppedAt: null },
   {
     // Climbing hard and past the warning line, but not yet at the stop line.
-    id: 'csl', name: 'CommonSecurityLog', icon: 'shield', baseline: day(5760, 3),
-    hours: day(5760, 3, (v, h) => (h >= 19 ? v * (1 + (h - 18) * 0.84) : v)),
+    id: 'csl', name: 'CommonSecurityLog', icon: 'shield', baseMb: 5760, seed: 3,
+    bend: (v, h) => (h >= 19 ? v * (1 + (h - 18) * 0.84) : v),
     autoStop: true, stoppedAt: null,
   },
   {
     // Went past 650% with auto-stop armed, so ingestion is already cut.
-    id: 'perf', name: 'Perf', icon: 'activity', baseline: day(1400, 6),
-    hours: day(1400, 6, (v, h) => (h >= 18 && h < 22 ? v * (2 + (h - 17) * 1.4) : h >= 22 ? 0 : v)),
+    id: 'perf', name: 'Perf', icon: 'activity', baseMb: 1400, seed: 6,
+    bend: (v, h) => (h >= 18 && h < 22 ? v * (2 + (h - 17) * 1.4) : h >= 22 ? 0 : v),
     autoStop: true, stoppedAt: '13:04',
   },
   {
     // Same breach, no opt-in — so nothing was stopped and it is still running.
-    id: 'azact', name: 'AzureActivity', icon: 'file-text', baseline: day(340, 2),
-    hours: day(340, 2, (v, h) => (h >= 20 ? v * (2.5 + (h - 19) * 1.2) : v)),
+    id: 'azact', name: 'AzureActivity', icon: 'file-text', baseMb: 340, seed: 2,
+    bend: (v, h) => (h >= 20 ? v * (2.5 + (h - 19) * 1.2) : v),
     autoStop: false, stoppedAt: null,
   },
   {
-    id: 'azd', name: 'AzureDiagnostics', icon: 'cloud', baseline: day(2770, 5),
-    hours: day(2770, 5, (v, h) => (h >= 21 ? v * 2.6 : v)),
+    id: 'azd', name: 'AzureDiagnostics', icon: 'cloud', baseMb: 2770, seed: 5,
+    bend: (v, h) => (h >= 21 ? v * 2.6 : v),
     autoStop: false, stoppedAt: null,
   },
   {
     // Nothing at all for the last few hours.
-    id: 'sign', name: 'SigninLogs', icon: 'key-round', baseline: day(1620, 4),
-    hours: day(1620, 4, (v, h) => (h >= 21 ? 0 : v)),
+    id: 'sign', name: 'SigninLogs', icon: 'key-round', baseMb: 1620, seed: 4,
+    bend: (v, h) => (h >= 21 ? 0 : v),
     autoStop: false, stoppedAt: null,
   },
   {
     // Spiked in the night, already back to normal — nothing to do.
-    id: 'off', name: 'OfficeActivity', icon: 'mail', baseline: day(2130, 2),
-    hours: day(2130, 2, (v, h) => (h >= 6 && h < 10 ? v * 4.6 : v)),
+    id: 'off', name: 'OfficeActivity', icon: 'mail', baseMb: 2130, seed: 2,
+    bend: (v, h) => (h >= 6 && h < 10 ? v * 4.6 : v),
     autoStop: true, stoppedAt: null,
   },
-  {
-    id: 'sys', name: 'Syslog', icon: 'terminal', baseline: day(3580, 1),
-    hours: day(3580, 1), autoStop: false, stoppedAt: null,
-  },
+  { id: 'sys', name: 'Syslog', icon: 'terminal', baseMb: 3580, seed: 1, autoStop: false, stoppedAt: null },
 ];
+
+// Every tenant sends all eight tables. Only the home tenant and a handful of
+// others have anything going on today — the rest run at their expected shape,
+// with automatic stop opted into on a few sources, as a real book would look.
+const BENT = TEMPLATES.filter(t => t.bend).map(t => t.id);
+const TROUBLED = new Map(
+  someTenants(9, 2).filter(t => t !== HOME_TENANT).map(t => {
+    const a = BENT[Math.floor(unit(`v2-a:${t}`) * BENT.length)];
+    const b = BENT[Math.floor(unit(`v2-b:${t}`) * BENT.length)];
+    return [t, unit(`v2-n:${t}`) > 0.55 ? [a, b] : [a]];
+  }),
+);
+
+function sourcesFor(tenant: string): HourSource[] {
+  const home = tenant === HOME_TENANT;
+  const k = tenantScale(tenant);
+  return TEMPLATES.map(t => {
+    const bent = home || (TROUBLED.get(tenant) ?? []).includes(t.id);
+    const mbase = home ? t.baseMb : Math.round(t.baseMb * k * (0.85 + unit(`v2-mb:${tenant}:${t.id}`) * 0.3));
+    return {
+      id: `${tenant}:${t.id}`,
+      tenant,
+      name: t.name,
+      icon: t.icon,
+      baseline: day(mbase, t.seed),
+      hours: day(mbase, t.seed, bent ? t.bend : undefined),
+      autoStop: bent ? t.autoStop : unit(`v2-auto:${tenant}:${t.id}`) < 0.18,
+      stoppedAt: bent ? t.stoppedAt : null,
+    };
+  });
+}
+
+const SOURCES: HourSource[] = TENANTS.flatMap(sourcesFor);
 
 const SOURCE_ICON: Record<SourceIcon, typeof TriangleAlert> = {
   'monitor-check': MonitorCheck, shield: Shield, terminal: Terminal, cloud: Cloud,
@@ -256,27 +302,63 @@ function HourChart({ s, w, h }: { s: HourSource; w: number; h: number }) {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+// Across sixty tenants most of the 480 rows are quiet. Ordering by how much a
+// row needs someone puts the stopped and breaching sources on page one rather
+// than wherever their tenant falls in the alphabet.
+const ATTENTION_ORDER: Attention[] = ['stopped', 'critical', 'nodata', 'warning', 'elevated', 'normal'];
+
 export default function IngestionAnomaliesV2() {
+  // A single workspace is today's page, with no notion that other tenants
+  // exist. Across the book every row names its tenant, and anything that can cut ingestion names whose ingestion it cuts.
+  const ws = useWorkspace();
   const [sources, setSources] = useState<HourSource[]>(SOURCES);
+  const scoped = useScoped(sources, s => s.tenant);
   const [q, setQ] = useState('');
+  const [tenantFilter, setTenantFilter] = useState('all');
   const [confirm, setConfirm] = useState<{ id: string; kind: 'arm' | 'stop' } | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
 
-  const rows = useMemo(() => sources.map(s => ({ s, r: read(s) })), [sources]);
+  const rows = useMemo(() => {
+    const all = scoped.map(s => ({ s, r: read(s) }));
+    if (ws.single) return all;
+    return all
+      .map((row, i) => ({ row, i }))
+      .sort((a, b) => ATTENTION_ORDER.indexOf(a.row.r.attention) - ATTENTION_ORDER.indexOf(b.row.r.attention) || a.i - b.i)
+      .map(x => x.row);
+  }, [scoped, ws.single]);
   const needle = q.trim().toLowerCase();
-  const matches = rows.filter(({ s }) => !needle || s.name.toLowerCase().includes(needle));
+  const matches = rows.filter(({ s }) =>
+    (!needle || s.name.toLowerCase().includes(needle) || s.tenant.toLowerCase().includes(needle)) &&
+    (ws.single || tenantFilter === 'all' || s.tenant === tenantFilter)
+  );
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const visible = matches.slice((page - 1) * pageSize, page * pageSize);
-  useEffect(() => { setPage(1); }, [needle]);
+  useEffect(() => { setPage(1); }, [needle, tenantFilter, ws.tenant, ws.single]);
 
-  const totals = useMemo(() => ({
-    lastHour: rows.reduce((a, { r }) => a + r.lastHour, 0),
-    needAttention: rows.filter(({ r }) => r.attention !== 'normal').length,
-    armed: rows.filter(({ s }) => s.autoStop).length,
-    stopped: rows.filter(({ s }) => s.stoppedAt != null).length,
-  }), [rows]);
+  const totals = useMemo(() => {
+    const tenantsOf = (list: typeof rows) => new Set(list.map(({ s }) => s.tenant)).size;
+    const attention = rows.filter(({ r }) => r.attention !== 'normal');
+    const armed = rows.filter(({ s }) => s.autoStop);
+    const stopped = rows.filter(({ s }) => s.stoppedAt != null);
+    return {
+      lastHour: rows.reduce((a, { r }) => a + r.lastHour, 0),
+      needAttention: attention.length,
+      armed: armed.length,
+      stopped: stopped.length,
+      tenants: tenantsOf(rows),
+      attentionTenants: tenantsOf(attention),
+      armedTenants: tenantsOf(armed),
+      stoppedTenants: tenantsOf(stopped),
+    };
+  }, [rows]);
+
+  // Every control here changes one customer's ingestion. Across the book the
+  // name it is confirmed and reported under carries the tenant; in a single
+  // workspace there is only one, so the table name is the whole answer.
+  const nameOf = (s: HourSource) => (ws.single ? s.name : `${s.tenant} · ${s.name}`);
+  const workspaceOf = (s: HourSource) => (ws.single ? 'your workspace' : `${s.tenant}'s workspace`);
 
   const setAuto = (id: string, on: boolean) => {
     const s = sources.find(x => x.id === id);
@@ -284,8 +366,8 @@ export default function IngestionAnomaliesV2() {
     setSources(prev => prev.map(x => x.id !== id ? x : { ...x, autoStop: on }));
     setConfirm(null);
     toast.success(on
-      ? `${s.name} — automatic stop on at ${STOP * 100}%`
-      : `${s.name} — automatic stop turned off`);
+      ? `${nameOf(s)} — automatic stop on at ${STOP * 100}%`
+      : `${nameOf(s)} — automatic stop turned off`);
   };
 
   const stopNow = (id: string) => {
@@ -293,7 +375,7 @@ export default function IngestionAnomaliesV2() {
     if (!s) return;
     setSources(prev => prev.map(x => x.id !== id ? x : { ...x, stoppedAt: '14:32', hours: [...x.hours.slice(0, -1), 0] }));
     setConfirm(null);
-    toast.success(`${s.name} — ingestion stopped`);
+    toast.success(`${nameOf(s)} — ingestion stopped`);
   };
 
   const resume = (id: string) => {
@@ -302,7 +384,7 @@ export default function IngestionAnomaliesV2() {
     setSources(prev => prev.map(x => x.id !== id ? x : {
       ...x, stoppedAt: null, hours: [...x.hours.slice(0, -1), Math.round(x.baseline[HOURS - 1] * 1.05)],
     }));
-    toast.success(`${s.name} — ingestion resumed`);
+    toast.success(`${nameOf(s)} — ingestion resumed`);
   };
 
   const confirmSrc = confirm ? sources.find(s => s.id === confirm.id) ?? null : null;
@@ -323,38 +405,58 @@ export default function IngestionAnomaliesV2() {
               <span className="px-1.5 py-0.5 rounded-[8px] text-[10px] font-medium bg-[#f1f4f5] text-[#5c707a]">Version B</span>
             </div>
             <p className="text-sm text-[#092E3F]/60">
-              Live hourly ingestion against what each source is expected to send, with a stop at {STOP * 100}%.
+              {ws.single
+                ? `Live hourly ingestion in your workspace against what each source is expected to send, with a stop at ${STOP * 100}%.`
+                : `Live hourly ingestion for every tenant against what each source is expected to send, with a stop at ${STOP * 100}%.`}
             </p>
           </div>
         </div>
 
         <div className="grid grid-cols-4 gap-4 mb-6">
-          <StatCard label="Ingested last hour" value={mb(totals.lastHour)} sub={`across ${rows.length} log sources`} />
-          <StatCard label="Need attention" value={String(totals.needAttention)} sub="above expected, silent, or stopped"
-            accent={totals.needAttention > 0 ? 'bad' : undefined} />
-          <StatCard label="Automatic stop on" value={`${totals.armed} of ${rows.length}`} sub={`will cut off at ${STOP * 100}% of expected`} />
+          <StatCard
+            label="Ingested last hour"
+            value={mb(totals.lastHour)}
+            sub={ws.single
+              ? `across ${rows.length} log sources`
+              : `combined, ${rows.length} log sources in ${tenantsLabel(totals.tenants)}`}
+          />
+          <StatCard
+            label="Need attention"
+            value={String(totals.needAttention)}
+            sub={ws.single
+              ? 'above expected, silent, or stopped'
+              : `in ${tenantsLabel(totals.attentionTenants)} — above expected, silent, or stopped`}
+            accent={totals.needAttention > 0 ? 'bad' : undefined}
+          />
+          <StatCard
+            label="Automatic stop on"
+            value={`${totals.armed} of ${rows.length}`}
+            sub={ws.single
+              ? `will cut off at ${STOP * 100}% of expected`
+              : `sources in ${tenantsLabel(totals.armedTenants)}, each cut off at ${STOP * 100}%`}
+          />
           <div className="bg-[#092E3F] rounded-[8px] p-4">
             <p className="text-[10px] font-medium uppercase tracking-wide text-[#2A96A8]">Currently stopped</p>
             <p className="text-2xl font-semibold text-white tabular-nums mt-1">{totals.stopped}</p>
             <p className="text-xs text-white/55 mt-0.5">
-              {totals.stopped === 0 ? 'every source is ingesting' : 'no data is reaching Sentinel from these'}
+              {totals.stopped === 0
+                ? 'every source is ingesting'
+                : ws.single
+                  ? 'no data is reaching your Sentinel from these'
+                  : `in ${tenantsLabel(totals.stoppedTenants)} — no data is reaching their Sentinel from these`}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 mb-4 flex-wrap">
-          <h2 className="text-sm font-semibold text-[#092E3F]">Log Sources</h2>
-          {matches.length !== rows.length && <span className="text-xs text-[#6b828c]">{matches.length} matching</span>}
-          <div className="flex-1" />
-          <div className="relative w-[200px]">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#6b828c]" />
-            <input
-              value={q}
-              onChange={e => setQ(e.target.value)}
-              placeholder="Search log sources"
-              className="w-full pl-8 pr-2.5 py-1.5 bg-white border border-[var(--stroke)] rounded-[8px] text-xs text-[#092E3F] placeholder:text-[#b7c4c9] focus:outline-none focus:border-[#2A96A8]"
-            />
-          </div>
+        <ListTitle title="Log Sources" count={matches.length}>
+          {!ws.single && <span className="text-sm text-[#092E3F]/50">most urgent first</span>}
+        </ListTitle>
+
+        <div className="flex items-center gap-3 flex-wrap mb-3">
+          <SearchBox value={q} onChange={setQ} placeholder={ws.single ? 'Search log sources' : 'Search log sources or tenants'} />
+          {!ws.single && (
+            <TenantSelect value={tenantFilter} onChange={setTenantFilter} tenants={tenantsIn(sources, s => s.tenant)} />
+          )}
         </div>
 
         <div className={TABLE_SHELL_OPEN}>
@@ -395,10 +497,14 @@ export default function IngestionAnomaliesV2() {
                 const am = ATTENTION_META[r.attention];
                 return (
                   <div key={s.id} className={`grid grid-cols-[minmax(180px,1fr)_minmax(112px,0.5fr)_minmax(364px,2.2fr)_minmax(168px,0.7fr)_minmax(144px,0.6fr)_minmax(150px,0.65fr)] gap-3 items-center ${GRID_ROW}`}>
-                    <button onClick={() => setDetailId(s.id)} className="flex items-center gap-2.5 min-w-0 text-left">
-                      <Icon className="w-4 h-4 text-[#1e7d8f] shrink-0" />
-                      <p className="text-sm font-medium text-[#092E3F] truncate hover:underline">{s.name}</p>
-                    </button>
+                    {/* The tenant sits outside the button: it is a link of its own. */}
+                    <div className="min-w-0">
+                      <button onClick={() => setDetailId(s.id)} className="flex items-center gap-2.5 min-w-0 max-w-full text-left">
+                        <Icon className="w-4 h-4 text-[#1e7d8f] shrink-0" />
+                        <span className="block text-sm font-medium text-[#092E3F] truncate hover:underline">{s.name}</span>
+                      </button>
+                      {!ws.single && <span className="block pl-[26px] text-[11px] truncate"><TenantLink tenant={s.tenant} className="text-[#1e7d8f] hover:text-[#092E3F]" /></span>}
+                    </div>
 
                     <div className="text-sm tabular-nums">
                       <span className={r.attention === 'normal' || r.attention === 'elevated' ? 'text-[#092E3F]' : 'font-medium'}
@@ -415,18 +521,12 @@ export default function IngestionAnomaliesV2() {
                     {/* The opt-in. Arming it is a real consequence, so it confirms;
                         switching it off never needs to ask. */}
                     <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => s.autoStop ? setAuto(s.id, false) : setConfirm({ id: s.id, kind: 'arm' })}
-                        role="switch"
-                        aria-checked={s.autoStop}
-                        title={s.autoStop ? 'Turn off automatic stop' : 'Allow automatic stop'}
-                        className={`shrink-0 w-9 h-5 rounded-full relative transition-colors ${s.autoStop ? 'bg-[#2A96A8]' : 'bg-[#c9d1d6]'}`}
-                      >
-                        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-[0_1px_2px_rgba(9,46,63,0.25)] transition-transform ${s.autoStop ? 'translate-x-4' : 'translate-x-0'}`} />
-                      </button>
-                      <span className={`text-[11px] ${s.autoStop ? 'text-[#092E3F]' : 'text-[#6b828c]'}`}>
-                        {s.autoStop ? 'On' : 'Off'}
-                      </span>
+                      <Switch
+                        on={s.autoStop}
+                        onChange={() => (s.autoStop ? setAuto(s.id, false) : setConfirm({ id: s.id, kind: 'arm' }))}
+                        title={s.autoStop ? `Turn off automatic stop on ${nameOf(s)}` : `Allow automatic stop on ${nameOf(s)}`}
+                        label={s.autoStop ? 'On' : 'Off'}
+                      />
                     </div>
 
                     <div>
@@ -443,6 +543,7 @@ export default function IngestionAnomaliesV2() {
                       {s.stoppedAt ? (
                         <button
                           onClick={() => resume(s.id)}
+                          title={`Resume ingestion on ${nameOf(s)}`}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#2A96A8] text-white rounded-[8px] text-sm font-medium hover:bg-[#1e7d8f] transition-colors"
                         >
                           <Play className="w-3.5 h-3.5" />
@@ -451,6 +552,7 @@ export default function IngestionAnomaliesV2() {
                       ) : r.attention === 'critical' ? (
                         <button
                           onClick={() => setConfirm({ id: s.id, kind: 'stop' })}
+                          title={`Stop ingestion on ${nameOf(s)}`}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#b73520] text-[#b73520] rounded-[8px] text-sm font-medium hover:bg-[#fdf1ef] transition-colors"
                         >
                           <OctagonX className="w-3.5 h-3.5" />
@@ -458,7 +560,7 @@ export default function IngestionAnomaliesV2() {
                         </button>
                       ) : r.attention === 'nodata' ? (
                         <button
-                          onClick={() => toast.info(`${s.name} — opening connector health`)}
+                          onClick={() => toast.info(`${nameOf(s)} — opening connector health`)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
                         >
                           <ShieldQuestion className="w-3.5 h-3.5" />
@@ -505,20 +607,20 @@ export default function IngestionAnomaliesV2() {
                   {arming ? 'Allow automatic stop' : 'Stop ingestion now'}
                 </p>
                 <p className="text-xs text-[#6b828c] mt-0.5">
-                  On <span className="font-medium text-[#092E3F]/80">{confirmSrc.name}</span>
+                  On <span className="font-medium text-[#092E3F]/80">{nameOf(confirmSrc)}</span>
                   {arming ? '' : ` · currently ${Math.round(r.ratio * 100)}% of expected`}
                 </p>
               </div>
               <div className="px-6 py-5">
                 <p className="text-xs text-[#092E3F]/80 leading-relaxed mb-4">
                   {arming
-                    ? <>Seculyze will forcibly stop ingestion on this log source if it breaches <span className="font-medium">{STOP * 100}%</span> of expected hourly ingestion — <span className="font-medium">{mb(confirmSrc.baseline[HOURS - 1] * STOP)}</span> in an hour, against an expected <span className="font-medium">{mb(confirmSrc.baseline[HOURS - 1])}</span>.</>
-                    : <>Ingestion on this source stops immediately and stays stopped until you resume it.</>}
+                    ? <>Seculyze will forcibly stop ingestion on this log source in {workspaceOf(confirmSrc)} if it breaches <span className="font-medium">{STOP * 100}%</span> of expected hourly ingestion — <span className="font-medium">{mb(confirmSrc.baseline[HOURS - 1] * STOP)}</span> in an hour, against an expected <span className="font-medium">{mb(confirmSrc.baseline[HOURS - 1])}</span>.</>
+                    : <>Ingestion on this source in {workspaceOf(confirmSrc)} stops immediately and stays stopped until you resume it.{ws.single ? '' : ' No other tenant is affected.'}</>}
                 </p>
                 <div className="flex gap-2.5 px-3 py-3 bg-[#fdf1ef] border-l-2 border-[#b73520] rounded-[8px]">
                   <TriangleAlert className="w-4 h-4 text-[#b73520] shrink-0 mt-0.5" />
                   <p className="text-xs leading-relaxed text-[#8a2b1b]">
-                    While stopped, nothing from this source reaches Sentinel. Analytics rules on this table will not
+                    While stopped, nothing from this source reaches {ws.single ? 'your' : `${confirmSrc.tenant}'s`} Sentinel. Analytics rules on this table will not
                     run and the events are not recoverable afterwards — a spike caused by an attack would go
                     uncollected exactly when it matters.
                   </p>
@@ -527,15 +629,17 @@ export default function IngestionAnomaliesV2() {
               <div className="flex justify-end gap-2.5 px-6 py-4 border-t border-[var(--stroke)] bg-[#fafbfb]">
                 <button
                   onClick={() => setConfirm(null)}
-                  className="px-4 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-xs font-medium text-[#092E3F]/70 hover:bg-[#f6f6f6] transition-colors"
+                  className="px-4 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm font-medium text-[#092E3F] hover:border-[#2A96A8] transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={() => arming ? setAuto(confirmSrc.id, true) : stopNow(confirmSrc.id)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#b73520] text-white rounded-[8px] text-xs font-medium hover:bg-[#96291a] transition-colors"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#b73520] text-white rounded-[8px] text-sm font-medium hover:bg-[#96291a] transition-colors"
                 >
-                  {arming ? <><Check className="w-3.5 h-3.5" />Allow automatic stop</> : <><OctagonX className="w-3.5 h-3.5" />Stop ingestion</>}
+                  {arming
+                    ? <><Check className="w-3.5 h-3.5" />Allow automatic stop on {nameOf(confirmSrc)}</>
+                    : <><OctagonX className="w-3.5 h-3.5" />Stop {nameOf(confirmSrc)}</>}
                 </button>
               </div>
             </div>
@@ -557,7 +661,9 @@ export default function IngestionAnomaliesV2() {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-base font-semibold text-white truncate">{s.name}</p>
-                  <p className="text-xs text-white/55 mt-0.5">Last 24 hours · expected {mb(r.expectedNow)} this hour</p>
+                  <p className="text-xs text-white/55 mt-0.5">
+                    {!ws.single && <><TenantLink tenant={s.tenant} className="text-[#7fd0dc] hover:text-white" />{' · '}</>}Last 24 hours · expected {mb(r.expectedNow)} this hour
+                  </p>
                 </div>
                 <span className={`shrink-0 inline-flex items-center gap-1.5 px-2 py-1 rounded-[8px] text-[11px] font-medium ${am.chip}`}>
                   {am.label}

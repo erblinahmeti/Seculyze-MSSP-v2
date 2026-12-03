@@ -16,6 +16,7 @@ import {
   TABLE_SHELL, TABLE_HEAD, TABLE_TH, TABLE_BODY, TABLE_ROW, TABLE_TD,
 } from './tableStyles';
 import Pagination from './Pagination';
+import { useScoped, useWorkspace } from './WorkspaceContext';
 
 // ─── Automation audit ────────────────────────────────────────────────────────
 //
@@ -52,20 +53,28 @@ const STEP_ICON: Record<StepStatus, { icon: any; tint: string }> = {
   cancelled: { icon: Ban, tint: 'text-[#87999f]' },
 };
 
+/** A run aimed at the whole workspace names the tenant; the single-tenant app calls it "Your workspace". */
+const entityText = (e: Entity, own: boolean) => (own && e.kind === 'tenant' ? 'Your workspace' : e.value);
+
 function EntityChip({ e }: { e: Entity }) {
   const Icon = ENTITY_ICON[e.kind];
+  const own = useWorkspace().single;
   return (
     <span
       title={ENTITY_LABEL[e.kind]}
       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[8px] text-[10px] font-medium bg-[#eef1f3] text-[#5c707a] max-w-[180px]"
     >
       <Icon className="w-2.5 h-2.5 shrink-0" />
-      <span className="truncate">{e.value}</span>
+      <span className="truncate">{entityText(e, own)}</span>
     </span>
   );
 }
 
 export default function AutomationAudit() {
+  // In one tenant's workspace: that tenant's runs, its own numbers, and no
+  // tenant picker or tenant name on every row.
+  const ws = useWorkspace();
+  const runs = useScoped(RUNS, r => r.tenant);
   const [search, setSearch] = useState('');
   const [tenant, setTenant] = useState<string>('all');
   const [outcome, setOutcome] = useState<RunOutcome | 'all'>('all');
@@ -73,8 +82,8 @@ export default function AutomationAudit() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const filtered = useMemo(() => RUNS.filter(r => {
-    if (tenant !== 'all' && r.tenant !== tenant) return false;
+  const filtered = useMemo(() => runs.filter(r => {
+    if (!ws.single && tenant !== 'all' && r.tenant !== tenant) return false;
     if (outcome !== 'all' && r.outcome !== outcome) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
@@ -86,14 +95,14 @@ export default function AutomationAudit() {
       // this user", typed straight from a customer's email
       || r.entities.some(e => e.value.toLowerCase().includes(q))
       || r.steps.some(s => s.target?.value.toLowerCase().includes(q) || stepName(s).toLowerCase().includes(q));
-  }), [search, tenant, outcome]);
+  }), [runs, ws.single, search, tenant, outcome]);
 
   const shown = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  const total = RUNS.length;
-  const failing = RUNS.filter(r => r.outcome === 'failed' || r.outcome === 'partial').length;
-  const waiting = RUNS.filter(r => r.outcome === 'awaiting-approval').length;
-  const touched = RUNS.reduce((n, r) => n + changedCustomerSystems(r).length, 0);
+  const total = runs.length;
+  const failing = runs.filter(r => r.outcome === 'failed' || r.outcome === 'partial').length;
+  const waiting = runs.filter(r => r.outcome === 'awaiting-approval').length;
+  const touched = runs.reduce((n, r) => n + changedCustomerSystems(r).length, 0);
 
   const reset = (fn: () => void) => { fn(); setPage(1); setOpen(null); };
 
@@ -121,7 +130,9 @@ export default function AutomationAudit() {
             <div>
               <h1 className="text-[#092E3F] text-xl font-semibold">Automation Audit</h1>
               <p className="text-sm text-[#092E3F]/60">
-                Every run, every step, and what it was done to — for the last 30 days.
+                {ws.single
+                  ? 'Every run in your workspace, every step, and what it was done to — for the last 30 days.'
+                  : 'Every run, every step, and what it was done to — for the last 30 days.'}
               </p>
             </div>
           </div>
@@ -137,8 +148,8 @@ export default function AutomationAudit() {
         <div className="grid grid-cols-1 min-[900px]:grid-cols-4 gap-4 mb-6">
           <Stat icon={ScrollText} tint="text-[#2A96A8]" label="Runs (30d)" value={total} />
           <Stat
-            icon={ShieldCheck} tint="text-[#c07d1e]" label="Changes to customer systems" value={touched}
-            hint="Successful steps that reached into a customer environment"
+            icon={ShieldCheck} tint="text-[#c07d1e]" label={ws.single ? 'Changes to your systems' : 'Changes to customer systems'} value={touched}
+            hint={ws.single ? 'Successful steps that reached into your environment' : 'Successful steps that reached into a customer environment'}
           />
           <Stat
             icon={AlertTriangle} tint={failing > 0 ? 'text-[#c07d1e]' : 'text-[#2f7d52]'}
@@ -161,14 +172,16 @@ export default function AutomationAudit() {
             />
           </div>
 
-          <select
-            value={tenant}
-            onChange={e => reset(() => setTenant(e.target.value))}
-            className="h-[38px] px-2.5 bg-white border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] cursor-pointer appearance-none focus:outline-none focus:border-[#2A96A8]"
-          >
-            <option value="all">All tenants</option>
-            {TENANTS.map(t => <option key={t}>{t}</option>)}
-          </select>
+          {!ws.single && (
+            <select
+              value={tenant}
+              onChange={e => reset(() => setTenant(e.target.value))}
+              className="h-[38px] px-2.5 bg-white border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] cursor-pointer appearance-none focus:outline-none focus:border-[#2A96A8]"
+            >
+              <option value="all">All tenants</option>
+              {TENANTS.map(t => <option key={t}>{t}</option>)}
+            </select>
+          )}
 
           <div className="flex items-center gap-1 bg-[#eef1f3] rounded-[8px] p-1">
             {(['all', ...OUTCOMES] as const).map(o => (
@@ -214,7 +227,7 @@ export default function AutomationAudit() {
                         </td>
                         <td className={TABLE_TD}>
                           <p className="font-medium text-[#092E3F]">{run.id}</p>
-                          <p className="text-[11px] text-[#87999f] mt-0.5">{run.tenant}</p>
+                          {!ws.single && <p className="text-[11px] text-[#87999f] mt-0.5">{run.tenant}</p>}
                         </td>
                         <td className={TABLE_TD}>
                           <p>{fmtWhen(run.startedAt)}</p>
@@ -224,7 +237,7 @@ export default function AutomationAudit() {
                           <p className="max-w-[220px]">{run.flowName}</p>
                           {changed.length > 0 && (
                             <span className="inline-block mt-1 px-1.5 py-0.5 rounded-[8px] text-[9px] font-semibold uppercase tracking-wide bg-[#f7efdf] text-[#c07d1e]">
-                              changed customer systems
+                              {ws.single ? 'changed your systems' : 'changed customer systems'}
                             </span>
                           )}
                         </td>
@@ -291,6 +304,8 @@ function RunDetail({ run }: { run: FlowRun }) {
   // Which step is open in the panel. Sentinel opens a step the same way: you
   // press the card in the run, and the call it made opens beside it.
   const [openStep, setOpenStep] = useState<RunStep | null>(null);
+  // The single-tenant app is one company: no tenant to name, and it is "your" environment.
+  const own = useWorkspace().single;
 
   return (
     <div className="bg-white border border-[var(--stroke)] rounded-[8px] p-4">
@@ -298,8 +313,8 @@ function RunDetail({ run }: { run: FlowRun }) {
         <div>
           <p className="text-[10px] font-medium uppercase tracking-wide text-[#6b828c] mb-1">What happened</p>
           <p className="text-sm text-[#092E3F]">
-            {triggerName(run.trigger)} on {run.sourceRef === '—' ? run.tenant : run.sourceRef} ran{' '}
-            <strong>{run.flowName}</strong> against {run.entities.map(e => e.value).join(', ')}.
+            {triggerName(run.trigger)} on {run.sourceRef === '—' ? (own ? 'your workspace' : run.tenant) : run.sourceRef} ran{' '}
+            <strong>{run.flowName}</strong> against {run.entities.map(e => entityText(e, own).replace(/^Your/, 'your')).join(', ')}.
           </p>
         </div>
         <div className="text-right shrink-0">
@@ -359,8 +374,8 @@ function RunDetail({ run }: { run: FlowRun }) {
       </ol>
 
       <p className="text-[11px] text-[#87999f] mt-3 pt-3 border-t border-gray-100">
-        {run.id} · {run.tenant} · {run.steps.length} step{run.steps.length === 1 ? '' : 's'} ·{' '}
-        {changedCustomerSystems(run).length} reached the customer environment
+        {run.id}{own ? '' : ` · ${run.tenant}`} · {run.steps.length} step{run.steps.length === 1 ? '' : 's'} ·{' '}
+        {changedCustomerSystems(run).length} reached {own ? 'your' : 'the customer'} environment
         <span className="text-[#b7c4c9]"> · press a step to see its inputs and outputs</span>
       </p>
 

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { PinnableDrawer } from './SidePanel';
+import { useWorkspace } from './WorkspaceContext';
 import { X, Package, CheckCircle, Loader2, ChevronDown, ChevronUp, ChevronLeft, Users, Clock, Info } from 'lucide-react';
 import { toast } from 'sonner@2.0.3';
 
@@ -54,6 +55,9 @@ const TENANTS = [
 
 export default function ContentHubSidebar({ rule, onClose, onBack, onEnabled }: ContentHubSidebarProps) {
   const packages = rule.requiredPackages ?? [];
+  // Single-tenant view is its own product: the packages install into your one
+  // workspace and the rule turns on there. No tenant roll-out step, no list.
+  const { single } = useWorkspace();
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [pkgStatuses, setPkgStatuses] = useState<Record<string, PackageStatus>>(
@@ -89,8 +93,17 @@ export default function ContentHubSidebar({ rule, onClose, onBack, onEnabled }: 
     await new Promise(res => setTimeout(res, 400));
     setPackagesExpanded(false);
 
-    // Phase 2: Deploy to each tenant one by one
+    // Phase 2: Deploy to each tenant one by one — or, in single view, enable
+    // the rule in the one workspace
     setPhase('tenants');
+    if (single) {
+      await new Promise(res => setTimeout(res, TENANT_INSTALL_MS));
+      setPhase('done');
+      setIsRunning(false);
+      toast.success(`Rule enabled: ${rule.name}`);
+      onEnabled?.();
+      return;
+    }
     for (const tenant of TENANTS) {
       setTenantStatuses(prev => ({ ...prev, [tenant.name]: 'installing' }));
       await new Promise(res => setTimeout(res, TENANT_INSTALL_MS));
@@ -161,7 +174,7 @@ export default function ContentHubSidebar({ rule, onClose, onBack, onEnabled }: 
           <div className="mt-4 flex items-center gap-2">
             {renderStepDot('packages', 'Packages')}
             <div className="flex-1 h-px bg-white/20" />
-            {renderStepDot('tenants', 'Tenants')}
+            {renderStepDot('tenants', single ? 'Enable' : 'Tenants')}
             <div className="flex-1 h-px bg-white/20" />
             {renderStepDot('done', 'Done')}
           </div>
@@ -177,7 +190,9 @@ export default function ContentHubSidebar({ rule, onClose, onBack, onEnabled }: 
                 <div className="flex items-start gap-3">
                   <Info className="w-4 h-4 text-[#2A96A8] shrink-0 mt-0.5" />
                   <p className="text-xs text-[#092E3F]/80">
-                    <span className="font-medium text-[#092E3F]">{packages.length} package{packages.length !== 1 ? 's' : ''}</span> will be installed first, then the rule deploys to each of your {TENANTS.length} tenants. Tenants without an active log source are installed too — they simply turn on by themselves once their connector goes live.
+                    <span className="font-medium text-[#092E3F]">{packages.length} package{packages.length !== 1 ? 's' : ''}</span>{single
+                      ? ' will be installed in your Sentinel workspace, then the rule is enabled.'
+                      : ` will be installed first, then the rule deploys to each of your ${TENANTS.length} tenants. Tenants without an active log source are installed too — they simply turn on by themselves once their connector goes live.`}
                   </p>
                 </div>
               </div>
@@ -245,6 +260,7 @@ export default function ContentHubSidebar({ rule, onClose, onBack, onEnabled }: 
             </div>
 
             {/* Tenant section header */}
+            {!single && (<>
             <div className="flex items-center gap-3">
               <div className="h-px flex-1 bg-[#e5f2f4]" />
               <div className="flex items-center gap-1.5">
@@ -315,8 +331,18 @@ export default function ContentHubSidebar({ rule, onClose, onBack, onEnabled }: 
               })}
             </div>
 
+            </>)}
+
             {/* Done summary */}
-            {phase === 'done' && (
+            {phase === 'done' && single && (
+              <div className="rounded-[8px] border border-[#e5f2f4] bg-[#f6f6f6] p-4">
+                <div className="flex items-center gap-2">
+                  <CheckCircle className="w-4 h-4 text-green-500" />
+                  <p className="text-sm font-semibold text-[#092E3F]">Packages installed and rule enabled</p>
+                </div>
+              </div>
+            )}
+            {phase === 'done' && !single && (
               <div className="rounded-[8px] border border-[#e5f2f4] bg-[#f6f6f6] p-4 space-y-3">
                 <div className="flex items-center gap-2">
                   <CheckCircle className="w-4 h-4 text-green-500" />
@@ -371,10 +397,10 @@ export default function ContentHubSidebar({ rule, onClose, onBack, onEnabled }: 
               >
                 {isRunning && <Loader2 className="w-4 h-4 animate-spin" />}
                 {phase === 'idle'
-                  ? `Install & Enable · ${TENANTS.length} tenants`
+                  ? (single ? 'Install & Enable' : `Install & Enable · ${TENANTS.length} tenants`)
                   : phase === 'packages'
                     ? 'Installing packages…'
-                    : 'Deploying to tenants…'
+                    : (single ? 'Enabling rule…' : 'Deploying to tenants…')
                 }
               </button>
             </div>

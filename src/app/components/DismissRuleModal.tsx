@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useWorkspace } from './WorkspaceContext';
 import { X, BellOff, RotateCcw, Clock, Globe, Users, ChevronDown, ChevronUp, AlertCircle } from 'lucide-react';
 
 // ─── types (exported so AlertRules.tsx can import) ───────────────────────────
@@ -37,6 +38,7 @@ function formatTimestamp(iso: string): string {
 // ─── audit trail panel ───────────────────────────────────────────────────────
 
 function AuditTrail({ entries }: { entries: DismissalEntry[] }) {
+  const { single } = useWorkspace();
   if (entries.length === 0) {
     return (
       <div className="text-center py-8">
@@ -57,9 +59,11 @@ function AuditTrail({ entries }: { entries: DismissalEntry[] }) {
               ) : (
                 <span className="text-[10px] font-medium px-2 py-0.5 rounded-[8px] bg-red-100 text-red-700">Dismissed</span>
               )}
+              {!single && (
               <span className="text-[10px] px-2 py-0.5 rounded-[8px] bg-[#f0f0f0] text-[#6b828c]">
                 {entry.scope === 'global' ? 'Global' : `${entry.tenants?.length ?? 0} tenant${(entry.tenants?.length ?? 0) !== 1 ? 's' : ''}`}
               </span>
+              )}
             </div>
             <span className="text-[10px] text-[#6b828c]">{formatTimestamp(entry.at)}</span>
           </div>
@@ -67,7 +71,7 @@ function AuditTrail({ entries }: { entries: DismissalEntry[] }) {
             <span className="font-medium">{entry.restoredBy ?? entry.by}</span>
             {entry.restoredBy ? ' restored this recommendation' : ' dismissed this recommendation'}
           </p>
-          {entry.scope === 'per-tenant' && entry.tenants && (
+          {!single && entry.scope === 'per-tenant' && entry.tenants && (
             <p className="text-[10px] text-[#6b828c]">Tenants: {entry.tenants.join(', ')}</p>
           )}
           {entry.restoredBy && entry.restoredAt && (
@@ -104,6 +108,10 @@ export default function DismissRuleModal({
   onRestore,
   onClose,
 }: DismissRuleModalProps) {
+  // Single-tenant view is its own product: a dismissal is just a dismissal,
+  // with no scope to choose and no tenants to name. AlertRules hands this
+  // modal only the entries that cover the workspace, already as plain ones.
+  const { single } = useWorkspace();
   const [view, setView] = useState<ModalView>(initialTab);
   const [scope, setScope] = useState<'global' | 'per-tenant'>('global');
   const [selectedTenants, setSelectedTenants] = useState<string[]>([]);
@@ -198,7 +206,7 @@ export default function DismissRuleModal({
                 <div className="flex items-start gap-3 bg-amber-50 border border-amber-200 rounded-[8px] p-4">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <p className="text-xs text-[#092E3F]">
-                    This recommendation is <strong>globally dismissed</strong>. Go to the <button onClick={() => setView('restore')} className="text-[#2A96A8] underline">Restore tab</button> to re-enable it.
+                    This recommendation is <strong>{single ? 'dismissed' : 'globally dismissed'}</strong>. Go to the <button onClick={() => setView('restore')} className="text-[#2A96A8] underline">Restore tab</button> to re-enable it.
                   </p>
                 </div>
               ) : (
@@ -208,6 +216,7 @@ export default function DismissRuleModal({
                   </p>
 
                   {/* Scope selector */}
+                  {!single && (
                   <div className="space-y-2">
                     <p className="text-[11px] font-semibold text-[#092E3F] uppercase tracking-wide">Dismissal scope</p>
                     <div className="grid grid-cols-2 gap-2">
@@ -242,6 +251,7 @@ export default function DismissRuleModal({
                       </button>
                     </div>
                   </div>
+                  )}
 
                   {/* Tenant picker */}
                   {scope === 'per-tenant' && tenants.length > 0 && (
@@ -342,8 +352,8 @@ export default function DismissRuleModal({
                       <div className="flex items-center gap-3">
                         <Globe className="w-4 h-4 text-[#092E3F]" />
                         <div>
-                          <p className="text-xs font-medium text-[#092E3F]">Global dismissal</p>
-                          <p className="text-[10px] text-[#6b828c]">Dismissed for all tenants</p>
+                          <p className="text-xs font-medium text-[#092E3F]">{single ? 'Dismissed' : 'Global dismissal'}</p>
+                          {!single && <p className="text-[10px] text-[#6b828c]">Dismissed for all tenants</p>}
                         </div>
                       </div>
                       <button
@@ -414,7 +424,9 @@ export default function DismissRuleModal({
               className="flex-1 py-2 bg-red-600 text-white rounded-[8px] text-sm hover:bg-red-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               <BellOff className="w-4 h-4" />
-              {scope === 'global'
+              {single
+                ? 'Dismiss recommendation'
+                : scope === 'global'
                 ? 'Dismiss for all tenants'
                 : `Dismiss for ${selectedTenants.length} tenant${selectedTenants.length !== 1 ? 's' : ''}`
               }

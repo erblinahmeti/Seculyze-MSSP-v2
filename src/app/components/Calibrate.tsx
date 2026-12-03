@@ -31,6 +31,8 @@ import {
 } from 'lucide-react';
 import { TABLE_SHELL, TABLE_HEAD, TABLE_TH, TABLE_TH_INTERACTIVE, TABLE_BODY, TABLE_ROW, TABLE_TD } from './tableStyles';
 import Pagination from './Pagination';
+import { useWorkspace } from './WorkspaceContext';
+import { TENANTS } from './tenants';
 
 // Speedometer Gauge Component
 const SpeedometerGauge = ({ 
@@ -541,7 +543,8 @@ const getActionType = (rule: AlertRuleChange): 'update' | 'enable' | 'disable' =
   return 'update';
 };
 
-export default function Calibrate() {
+export default function Calibrate({ onNavigate }: { onNavigate?: (page: string) => void } = {}) {
+  const ws = useWorkspace();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedClients, setSelectedClients] = useState<string[]>([]);
   const [sortField, setSortField] = useState<SortField | null>(null);
@@ -3040,8 +3043,12 @@ export default function Calibrate() {
                             </button>
                             <button
                               onClick={() => {
-                                toast.success(`Viewing log sources for ${client.clientName}`);
+                                // Log sources are per workspace: switch the
+                                // console to this tenant, then open its page.
+                                const t = TENANTS.find(n => client.clientName.startsWith(n));
                                 setOpenDropdownId(null);
+                                if (t && onNavigate) { ws.setTenant(t); onNavigate('log-sources'); }
+                                else toast.success(`Viewing log sources for ${client.clientName}`);
                               }}
                               className="w-full text-left px-4 py-2.5 text-sm text-[#092E3F] hover:bg-gray-50 transition-colors"
                             >

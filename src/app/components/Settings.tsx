@@ -1,10 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner@2.0.3';
 import {
   Settings as SettingsIcon,
-  AlertTriangle, ChevronDown, ChevronUp, Info, RefreshCw,
+  AlertTriangle, ChevronDown, ChevronRight, ChevronUp, Info, RefreshCw,
 } from 'lucide-react';
 import LlmConsentSection, { INITIAL_CONSENT, type ConsentLog, type Role } from './LlmConsent';
+import Pagination from './Pagination';
+import { TABLE_SHELL, GRID_SCROLL, GRID_HEAD, GRID_ROW, GRID_BODY } from './tableStyles';
+import { useWorkspace } from './WorkspaceContext';
+import { TENANTS } from './tenants';
 
 // ─── Pricing data model ───────────────────────────────────────────────────────
 // Prototype only. Mirrors how Seculyze derives a tenant's per-GB ingestion cost:
@@ -44,6 +48,52 @@ const INITIAL_PRICING: PricingConfig = {
   e5LicenseCount: 0,
   freeGbPerMonth: 100,
 };
+
+// Pricing is a per-tenant fact — each customer sits in its own Azure region,
+// on its own tier and its own negotiated discount — so the state is a map, not
+// one config. One shared config meant editing Adidas's discount quietly
+// repriced every customer.
+//
+// The first tenant keeps INITIAL_PRICING exactly (the Azure-default warning
+// state the page was designed around); the rest spread deterministically so
+// the fleet table has something to compare.
+const REGIONS: { region: string; price: number }[] = [
+  { region: 'westeurope', price: 4.53 },
+  { region: 'northeurope', price: 4.53 },
+  { region: 'swedencentral', price: 4.98 },
+  { region: 'germanywestcentral', price: 5.22 },
+  { region: 'uksouth', price: 4.76 },
+];
+
+function pricingFor(i: number): PricingConfig {
+  if (i === 0) return INITIAL_PRICING;
+  const { region, price } = REGIONS[i % REGIONS.length];
+  const commitment = i % 4 === 3;
+  const azureDefault = i % 9 === 0;
+  const fixed = i % 11 === 5;
+  return {
+    ...INITIAL_PRICING,
+    azureRegion: region,
+    tier: commitment ? 'commitment' : 'payg',
+    // A commitment tier buys a lower per-GB rate than pay-as-you-go.
+    regionUnitPrice: Math.round(price * (commitment ? 0.8 : 1) * 100) / 100,
+    priceSource: azureDefault ? 'default' : 'live',
+    lastSyncMinsAgo: azureDefault ? 187 + i : (i * 13) % 55 + 3,
+    mode: fixed ? 'override' : 'discount',
+    discountPct: [10, 0, 5, 15, 12][i % 5],
+    staticOverride: fixed ? 3.9 : null,
+    e5LicenseCount: i % 3 === 0 ? 0 : (i * 37) % 400 + 50,
+    freeGbPerMonth: [100, 100, 250, 500][i % 4],
+  };
+}
+
+const INITIAL_TENANT_PRICING: Record<string, PricingConfig> =
+  Object.fromEntries(TENANTS.map((t, i) => [t, pricingFor(i)]));
+
+const isFixed = (c: PricingConfig) => c.mode === 'override' && c.staticOverride != null;
+const effectiveOf = (c: PricingConfig) =>
+  isFixed(c) ? c.staticOverride! : c.regionUnitPrice * (1 - c.discountPct / 100);
+const sourceOf = (c: PricingConfig): PriceSource => isFixed(c) ? 'override' : c.priceSource;
 
 const PRICE_SOURCE_META: Record<PriceSource, { label: string; cls: string }> = {
   live:     { label: 'Live',              cls: 'bg-[#e5f2f4] text-[#1e7d8f]' },
@@ -86,21 +136,119 @@ export default function Settings() {
   );
 }
 
+// The workspace switch stands in for two products. In the standalone app the
+// company prices only itself, so the section is its own form and never names
+// it as one tenant of many. In the MSSP console it is a table — sixty forms
+// stacked would be unreadable, and "which of mine are on the Azure default
+// rate" is the fleet question — and a row opens the same form for that one
+// tenant, the way a consent row opens its history.
 function PricingSection() {
-  const [saved, setSaved] = useState<PricingConfig>(INITIAL_PRICING);
-  const [draft, setDraft] = useState<PricingConfig>(INITIAL_PRICING);
+  const ws = useWorkspace();
+  const [pricing, setPricing] = useState<Record<string, PricingConfig>>(INITIAL_TENANT_PRICING);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  useEffect(() => { setPage(1); setExpanded(null); }, [ws.single, ws.tenant]);
+
+  const save = (tenant: string, cfg: PricingConfig) => {
+    setPricing(prev => ({ ...prev, [tenant]: cfg }));
+    toast.success(ws.single
+      ? 'Pricing saved — takes effect on the next calculation run'
+      : `Pricing for ${tenant} saved — takes effect on the next calculation run`);
+  };
+
+  if (ws.single && ws.tenant) {
+    return (
+      <div>
+        <h2 className="text-sm font-semibold text-[#092E3F] pb-3 mb-4 border-b border-gray-100">Your pricing</h2>
+        {/* Keyed by tenant so switching workspace drops the old tenant's draft
+            instead of carrying it onto the new one. */}
+        <PricingForm key={ws.tenant} modeLabel="How your ingestion is priced" saved={pricing[ws.tenant]} onSave={cfg => save(ws.tenant!, cfg)} />
+      </div>
+    );
+  }
+
+  const onDefault = TENANTS.filter(t => pricing[t].priceSource === 'default' && !isFixed(pricing[t])).length;
+  const paged = TENANTS.slice((page - 1) * pageSize, page * pageSize);
+
+  return (
+    <div>
+      <h2 className="text-sm font-semibold text-[#092E3F] pb-3 mb-4 border-b border-gray-100">Pricing</h2>
+      <p className="text-sm text-[#092E3F]/70 mb-3">
+        Each tenant is priced on its own. Open a tenant to change its pricing — the change applies to that tenant only.
+        {onDefault > 0 && (
+          <> <span className="font-medium text-[#c07d1e]">{onDefault} of {TENANTS.length}</span> are on the Sentinel Azure default price because the live lookup for their region is unavailable.</>
+        )}
+      </p>
+      <div className={TABLE_SHELL}>
+        <div className={GRID_SCROLL}>
+          <div className={`grid ${PRICING_COLS} gap-3 ${GRID_HEAD}`}>
+            <div>Tenant</div><div>Azure region</div><div>Tier</div><div>Price source</div><div className="text-right">Effective price</div>
+          </div>
+          <div className={GRID_BODY}>
+            {paged.map(t => {
+              const cfg = pricing[t];
+              const src = sourceOf(cfg);
+              const open = expanded === t;
+              return (
+                <div key={t}>
+                  <div
+                    onClick={() => setExpanded(p => p === t ? null : t)}
+                    aria-expanded={open}
+                    className={`grid ${PRICING_COLS} gap-3 items-center cursor-pointer ${GRID_ROW}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {open
+                        ? <ChevronDown className="w-4 h-4 text-[#87999f] shrink-0" />
+                        : <ChevronRight className="w-4 h-4 text-[#87999f] shrink-0" />}
+                      <span className="font-medium truncate">{t}</span>
+                    </div>
+                    <div className="truncate text-[#092E3F]/80">{cfg.azureRegion}</div>
+                    <div className="text-[#092E3F]/80">{cfg.tier}</div>
+                    <div>
+                      <span className={`px-2 py-0.5 rounded-[4px] text-[11px] font-medium ${PRICE_SOURCE_META[src].cls}`}>{PRICE_SOURCE_META[src].label}</span>
+                    </div>
+                    <div className="text-right font-medium">{effectiveOf(cfg).toFixed(2)} {cfg.currency}/GB</div>
+                  </div>
+                  {open && (
+                    <div className="px-5 pl-[42px] py-5 border-t border-gray-100">
+                      <PricingForm key={t} modeLabel={`How ${t} is priced`} saved={cfg} onSave={next => save(t, next)} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          total={TENANTS.length}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      </div>
+    </div>
+  );
+}
+
+const PRICING_COLS = 'grid-cols-[minmax(180px,1.4fr)_minmax(150px,1fr)_minmax(100px,0.7fr)_minmax(130px,0.8fr)_minmax(120px,0.8fr)]';
+
+/** One tenant's pricing — the same form in the standalone app and in an opened MSSP row. */
+function PricingForm({ modeLabel, saved, onSave }: {
+  /** Label over the discount / fixed-price choice — names the tenant only in the MSSP console. */
+  modeLabel: string;
+  saved: PricingConfig;
+  onSave: (cfg: PricingConfig) => void;
+}) {
+  const [draft, setDraft] = useState<PricingConfig>(saved);
   const [showDerivation, setShowDerivation] = useState(false);
 
   const patch = (p: Partial<PricingConfig>) => setDraft(prev => ({ ...prev, ...p }));
   const isDirty = JSON.stringify(saved) !== JSON.stringify(draft);
 
-  const effectivePrice = draft.mode === 'override' && draft.staticOverride != null
-    ? draft.staticOverride
-    : draft.regionUnitPrice * (1 - draft.discountPct / 100);
-
-  const priceSource: PriceSource = draft.mode === 'override' && draft.staticOverride != null
-    ? 'override'
-    : draft.priceSource;
+  const effectivePrice = effectiveOf(draft);
+  const priceSource = sourceOf(draft);
 
   // The sync runs hourly on its own schedule, so "next in" is whatever is left
   // of the current hour — not an hour from the last success.
@@ -115,15 +263,10 @@ function PricingSection() {
         : `${Math.floor(mins / 1440)} d ago`;
   const nextSyncLabel = mins == null ? '—' : `${60 - (mins % 60)} min`;
 
-  const handleSave = () => {
-    setSaved(draft);
-    toast.success('Pricing configuration saved — takes effect on the next calculation run');
-  };
+  const handleSave = () => onSave(draft);
 
   return (
     <div>
-      <h2 className="text-sm font-semibold text-[#092E3F] pb-3 mb-4 border-b border-gray-100">Pricing</h2>
-
       {/* Status banner — calmer than a solid alert bar, but still unmissable */}
       {draft.priceSource === 'default' && (
         <div className="flex items-start gap-2.5 mb-5 pl-3 pr-4 py-3 bg-[#f7efdf] border-l-2 border-[#c07d1e] rounded-[8px]">
@@ -195,11 +338,11 @@ function PricingSection() {
         )}
       </div>
 
-      {/* How the tenant is priced. The two options are mutually exclusive, so a
+      {/* How it is priced. The two options are mutually exclusive, so a
           segmented control states that structurally and only the chosen one's
           input is ever on screen — no permanently greyed-out second field. */}
       <div className="mb-6">
-        <span className="text-xs font-medium text-[#092E3F] mb-2 block">How this tenant is priced</span>
+        <span className="text-xs font-medium text-[#092E3F] mb-2 block">{modeLabel}</span>
         <div className="inline-flex p-0.5 bg-[#f1f4f5] rounded-[8px]">
           <SegmentBtn active={draft.mode === 'discount'} onClick={() => patch({ mode: 'discount' })}>
             Discount on Azure price

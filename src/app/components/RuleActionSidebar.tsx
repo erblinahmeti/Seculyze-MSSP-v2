@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useWorkspace } from './WorkspaceContext';
 import { PinnableDrawer } from './SidePanel';
 import {
   X, CheckCircle, ChevronDown, ChevronUp, ChevronLeft, Code2, Users,
@@ -47,7 +48,10 @@ export default function RuleActionSidebar({ rule, baselineTenant, onClose, onBac
 
   const actionType = rule.action as 'Enable' | 'Disable' | 'Update';
   const latestVersion = getLatestVersion(rule.version);
-  const tenants = rule.clientNames ?? [];
+  // Single-tenant view is its own product: one workspace, no other tenants to
+  // list or count, so the preview talks about "the rule", not "all N tenants".
+  const { single } = useWorkspace();
+  const tenants = single ? [] : (rule.clientNames ?? []);
 
   const meta = {
     Enable: {
@@ -55,7 +59,7 @@ export default function RuleActionSidebar({ rule, baselineTenant, onClose, onBac
       icon: <TrendingUp className="w-4 h-4 text-[#1e7d8f] shrink-0 mt-0.5" />,
       bannerClass: 'bg-[#e5f2f4] border-[#c9e2e6]',
       bannerTitle: 'High-value rule is currently disabled',
-      bannerText: `This rule is rated ${rule.value} value but is disabled. Enabling it strengthens detection coverage across your tenants.`,
+      bannerText: `This rule is rated ${rule.value} value but is disabled. Enabling it strengthens detection coverage${single ? '' : ' across your tenants'}.`,
       cta: 'Enable Rule',
     },
     Disable: {
@@ -71,7 +75,7 @@ export default function RuleActionSidebar({ rule, baselineTenant, onClose, onBac
       icon: <ArrowUpCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />,
       bannerClass: 'bg-amber-50 border-amber-200',
       bannerTitle: 'A newer version is available',
-      bannerText: `This rule is running v${rule.version} while v${latestVersion} is available. Updating applies the latest detection logic to all tenants.`,
+      bannerText: `This rule is running v${rule.version} while v${latestVersion} is available. Updating applies the latest detection logic${single ? '' : ' to all tenants'}.`,
       cta: `Update to v${latestVersion}`,
     },
   }[actionType];
@@ -260,9 +264,12 @@ export default function RuleActionSidebar({ rule, baselineTenant, onClose, onBac
               <div className="flex items-start gap-2.5">
                 <CheckCircle className="w-4 h-4 text-[#2A96A8] shrink-0 mt-0.5" />
                 <p className="text-xs text-[#092E3F]/70">
-                  {actionType === 'Enable' && `The rule is enabled across ${tenants.length > 0 ? `all ${tenants.length} tenants` : 'your tenants'} and starts generating alerts immediately.`}
-                  {actionType === 'Disable' && `The rule is disabled across ${tenants.length > 0 ? `all ${tenants.length} tenants` : 'your tenants'}. Existing alerts are kept, but no new alerts will be generated.`}
-                  {actionType === 'Update' && `All ${tenants.length > 0 ? tenants.length : ''} tenants are updated to v${latestVersion}. The rule keeps its current state and value settings.`}
+                  {single && actionType === 'Enable' && 'The rule is enabled and starts generating alerts immediately.'}
+                  {single && actionType === 'Disable' && 'The rule is disabled. Existing alerts are kept, but no new alerts will be generated.'}
+                  {single && actionType === 'Update' && `The rule is updated to v${latestVersion}. It keeps its current state and value settings.`}
+                  {!single && actionType === 'Enable' && `The rule is enabled across ${tenants.length > 0 ? `all ${tenants.length} tenants` : 'your tenants'} and starts generating alerts immediately.`}
+                  {!single && actionType === 'Disable' && `The rule is disabled across ${tenants.length > 0 ? `all ${tenants.length} tenants` : 'your tenants'}. Existing alerts are kept, but no new alerts will be generated.`}
+                  {!single && actionType === 'Update' && `All ${tenants.length > 0 ? tenants.length : ''} tenants are updated to v${latestVersion}. The rule keeps its current state and value settings.`}
                 </p>
               </div>
             </div>
