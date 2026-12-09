@@ -1,6 +1,6 @@
 import { ArrowRight, TrendingUp, Wallet } from 'lucide-react';
 import { useWorkspace } from './WorkspaceContext';
-import { NOTIFY_RULES, unmanned, ruleCount, type NotifySection } from './notifyRules';
+import { useNotifyRules, unmanned, ruleCount, type NotifySection } from './notifyRules';
 
 // ─── the safeguards nobody is listening for ──────────────────────────────────
 //
@@ -71,12 +71,13 @@ export default function SafeguardCards({ onNavigate }: {
   onNavigate?: (page: string) => void;
 }) {
   const ws = useWorkspace();
+  const rules = useNotifyRules();
 
   // One customer at a time, for now — see the note above.
   if (!ws.single || !onNavigate) return null;
 
   const open = SAFEGUARDS
-    .map(s => ({ ...s, gaps: unmanned(NOTIFY_RULES, s.section), total: ruleCount(NOTIFY_RULES, s.section) }))
+    .map(s => ({ ...s, gaps: unmanned(rules, s.section), total: ruleCount(rules, s.section) }))
     .filter(s => s.gaps.length > 0);
 
   if (open.length === 0) return null;

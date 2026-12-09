@@ -87,7 +87,7 @@ function Console() {
       case 'incidents-triage-b':
         return <IncidentsTriageTest key="triage-b" variant="b" />;
       case 'notifications':
-        return <Notifications focus={focus} />;
+        return <Notifications focus={focus} onNavigate={setActivePage} />;
       case 'calibrate-overview':
         return <Calibrate onNavigate={setActivePage} />;
       case 'log-sources':

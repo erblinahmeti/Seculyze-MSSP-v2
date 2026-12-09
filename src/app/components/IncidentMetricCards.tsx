@@ -1,6 +1,6 @@
 import { PieChart, Pie, Cell } from 'recharts';
 import { Mail, Smartphone, Ticket, Pencil, Check } from 'lucide-react';
-import { NOTIFY_RULES, channelKind } from './notifyRules';
+import { useNotifyRules, channelKind } from './notifyRules';
 import { itsmLogo } from './itsm';
 import { ATTENTION_COLOR } from './attention';
 
@@ -67,7 +67,7 @@ export default function IncidentMetricCards({
   onCloseFalsePositives
 }: IncidentMetricCardsProps) {
 
-  const incidentRules = NOTIFY_RULES.filter(r => r.section === 'incident');
+  const incidentRules = useNotifyRules().filter(r => r.section === 'incident');
 
   // Every classification, always — a bucket at zero is information too.
   const threatAnalysisData = [

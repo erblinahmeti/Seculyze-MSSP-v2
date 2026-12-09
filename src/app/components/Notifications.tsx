@@ -1,680 +1,410 @@
-import { useState } from 'react';
-import { 
-  Bell, 
-  Mail, 
-  Phone, 
-  Webhook,
-  AlertTriangle,
-  TrendingUp,
-  Wallet,
-  Plus,
-  X,
-  Settings as SettingsIcon,
-  ExternalLink,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldX,
-  Shield
-} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner@2.0.3';
+import { Bell, BellOff, Check, Plus, X } from 'lucide-react';
+import { TABLE_SHELL, GRID_SCROLL, GRID_HEAD, GRID_BODY, GRID_ROW_BASE } from './tableStyles';
+import { useWorkspace } from './WorkspaceContext';
+import { itsmLogo } from './itsm';
+import {
+  useNotifyRules, setRuleChannels, channelKind, CONNECTED_ITSM,
+  type NotifyRule,
+} from './notifyRules';
+import { SECTIONS, KIND_META, type PersonKind } from './notifyShared';
+import NotificationsColumns from './NotificationsColumns';
 
-type NotificationChannel = {
-  id: string;
-  type: 'email' | 'phone' | 'itsm';
-  value: string;
-  itsmType?: 'ServiceNow' | 'Jira' | 'PagerDuty' | 'Slack';
+// ─── Notifications · V1 (by trigger) ───────────────────────────────────────────────────────────
+//
+// One question per row: when this happens, who hears about it, and how. The
+// triggers are fixed — they ship with the product — so the page never asks you
+// to build a rule. It asks you to fill in the three ways out of each one:
+//
+//   E-mail  — addresses, as many as you like
+//   SMS     — phone numbers
+//   Ticket  — the ITSMs this MSSP has connected, switched on per trigger
+//
+// The three are columns rather than a "+ Add channel" menu per row, because the
+// thing you scan for is the gap — which trigger has nobody — and a gap reads at
+// a glance across a column, not inside a menu.
+//
+// Changes apply as you make them. There is no Save: a notification setting that
+// is only half saved is a trigger firing into an empty room, which is exactly
+// what this page exists to prevent. Removing someone offers an Undo instead.
+
+const COLS =
+  'grid grid-cols-[minmax(220px,1.15fr)_minmax(230px,1.3fr)_minmax(180px,1fr)_minmax(310px,auto)] gap-4';
+
+
+// ─── page ────────────────────────────────────────────────────────────────────
+
+export type NotifyVersion = 'v1' | 'v2';
+
+const VERSION_KEY = 'seculyze:notifications-version';
+const readVersion = (): NotifyVersion => {
+  try { return localStorage.getItem(VERSION_KEY) === 'v2' ? 'v2' : 'v1'; } catch { return 'v1'; }
 };
 
-type IncidentNotificationSettings = {
-  truePositive: boolean;
-  highThreat: boolean;
-  mediumThreat: boolean;
-  lowThreat: boolean;
-  falsePositive: boolean;
-  channels: NotificationChannel[];
-};
-
-type ThresholdNotification = {
-  id: string;
-  condition: string;
-  value: string;
-  channels: NotificationChannel[];
-  action?: string;
-};
-
-type IngestionAnomalySettings = {
-  thresholds: ThresholdNotification[];
-};
-
-type IngestionBudgetSettings = {
-  thresholds: ThresholdNotification[];
-};
-
-/**
- * The settings below are parked while the page is reworked — the page stays in
- * the nav, but renders empty. Nothing has been deleted: set this to true and
- * the full configuration comes straight back.
- */
-const SHOW_CONTENT = false;
-
-export default function Notifications({ focus }: {
+export default function Notifications({ focus, onNavigate }: {
   /**
-   * Which section the reader was sent here for — Configurations deep-links
-   * with it when it recommends adding contacts. Honoured once the page is
-   * un-parked; see SHOW_CONTENT.
+   * Which section or trigger the reader was sent here for — a section id
+   * ('incident' | 'budget' | 'anomaly') or a rule id ('incident-tp'). The
+   * Incidents card and Configurations' safeguard cards deep-link with it.
    */
   focus?: string;
+  /** Takes a page key, optionally with a deep-link argument after '?'. */
+  onNavigate?: (page: string) => void;
 } = {}) {
-  const [incidentSettings, setIncidentSettings] = useState<IncidentNotificationSettings>({
-    truePositive: true,
-    highThreat: true,
-    mediumThreat: false,
-    lowThreat: false,
-    falsePositive: false,
-    channels: [
-      { id: '1', type: 'email', value: 'noor@seculyze.com' },
-      { id: '2', type: 'email', value: 'berlin@seculyze.com' },
-    ]
-  });
-
-  const [anomalySettings, setAnomalySettings] = useState<IngestionAnomalySettings>({
-    thresholds: [
-      { 
-        id: '1', 
-        condition: 'Projected to breach', 
-        value: '',
-        channels: [{ id: 'a1', type: 'email', value: 'noor@seculyze.com' }]
-      },
-      { 
-        id: '2', 
-        condition: 'Breached its limit', 
-        value: '',
-        channels: [{ id: 'a2', type: 'email', value: 'berlin@seculyze.com' }]
-      },
-      { 
-        id: '3', 
-        condition: 'Ingestion exceeds % of baseline/hour', 
-        value: '450',
-        channels: []
-      },
-      { 
-        id: '4', 
-        condition: 'Ingestion exceeds % of baseline/hour', 
-        value: '650',
-        channels: [{ id: 'a4', type: 'email', value: 'berlin@seculyze.com' }],
-        action: 'Stop Ingestion'
-      },
-      { 
-        id: '5', 
-        condition: 'No ingestion for hours', 
-        value: '24',
-        channels: [{ id: 'a5', type: 'email', value: 'berlin@seculyze.com' }]
-      },
-    ]
-  });
-
-  const [budgetSettings, setBudgetSettings] = useState<IngestionBudgetSettings>({
-    thresholds: [
-      { 
-        id: '1', 
-        condition: 'Projected to breach', 
-        value: '',
-        channels: [{ id: 'b1', type: 'email', value: 'noor@seculyze.com' }]
-      },
-      { 
-        id: '2', 
-        condition: 'Breached its limit', 
-        value: '',
-        channels: [{ id: 'b2', type: 'email', value: 'berlin@seculyze.com' }]
-      },
-      { 
-        id: '3', 
-        condition: 'Ingestion exceeds % of baseline/hour', 
-        value: '450',
-        channels: []
-      },
-      { 
-        id: '4', 
-        condition: 'Ingestion exceeds % of baseline/hour', 
-        value: '650',
-        channels: [{ id: 'b4', type: 'email', value: 'berlin@seculyze.com' }],
-        action: 'Stop Ingestion'
-      },
-      { 
-        id: '5', 
-        condition: 'No ingestion for hours', 
-        value: '24',
-        channels: [{ id: 'b5', type: 'email', value: 'berlin@seculyze.com' }]
-      },
-    ]
-  });
-
-  const [showAddChannel, setShowAddChannel] = useState<string | null>(null);
-  const [newChannelType, setNewChannelType] = useState<'email' | 'phone' | 'itsm'>('email');
-  const [newChannelValue, setNewChannelValue] = useState('');
-  const [newChannelItsm, setNewChannelItsm] = useState<'ServiceNow' | 'Jira' | 'PagerDuty' | 'Slack'>('ServiceNow');
-
-  const addChannelToIncident = () => {
-    if (!newChannelValue) return;
-    
-    const newChannel: NotificationChannel = {
-      id: Date.now().toString(),
-      type: newChannelType,
-      value: newChannelValue,
-      ...(newChannelType === 'itsm' && { itsmType: newChannelItsm })
-    };
-
-    setIncidentSettings({
-      ...incidentSettings,
-      channels: [...incidentSettings.channels, newChannel]
-    });
-
-    setNewChannelValue('');
-    setShowAddChannel(null);
+  const ws = useWorkspace();
+  const [flash, setFlash] = useState<string | null>(null);
+  // Two designs of the same settings, kept side by side to put in front of
+  // users. Both edit the one shared store, so switching never loses a change.
+  const [version, setVersionState] = useState<NotifyVersion>(readVersion);
+  const setVersion = (v: NotifyVersion) => {
+    setVersionState(v);
+    try { localStorage.setItem(VERSION_KEY, v); } catch { /* private window */ }
   };
 
-  const removeChannelFromIncident = (channelId: string) => {
-    setIncidentSettings({
-      ...incidentSettings,
-      channels: incidentSettings.channels.filter(c => c.id !== channelId)
-    });
-  };
+  // Land on what the reader was sent for, and point at it for a moment. Both
+  // designs carry the same ids, so the deep link works in either.
+  useEffect(() => {
+    if (!focus) return;
+    const el =
+      document.getElementById(`notify-rule-${focus}`) ?? document.getElementById(`notify-${focus}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFlash(focus);
+    const t = setTimeout(() => setFlash(null), 2200);
+    return () => clearTimeout(t);
+  }, [focus]);
 
-  const addChannelToThreshold = (thresholdId: string, type: 'anomaly' | 'budget') => {
-    if (!newChannelValue) return;
-
-    const newChannel: NotificationChannel = {
-      id: Date.now().toString(),
-      type: newChannelType,
-      value: newChannelValue,
-      ...(newChannelType === 'itsm' && { itsmType: newChannelItsm })
-    };
-
-    if (type === 'anomaly') {
-      setAnomalySettings({
-        thresholds: anomalySettings.thresholds.map(t => 
-          t.id === thresholdId 
-            ? { ...t, channels: [...t.channels, newChannel] }
-            : t
-        )
-      });
-    } else {
-      setBudgetSettings({
-        thresholds: budgetSettings.thresholds.map(t => 
-          t.id === thresholdId 
-            ? { ...t, channels: [...t.channels, newChannel] }
-            : t
-        )
-      });
-    }
-
-    setNewChannelValue('');
-    setShowAddChannel(null);
-  };
-
-  const removeChannelFromThreshold = (thresholdId: string, channelId: string, type: 'anomaly' | 'budget') => {
-    if (type === 'anomaly') {
-      setAnomalySettings({
-        thresholds: anomalySettings.thresholds.map(t => 
-          t.id === thresholdId 
-            ? { ...t, channels: t.channels.filter(c => c.id !== channelId) }
-            : t
-        )
-      });
-    } else {
-      setBudgetSettings({
-        thresholds: budgetSettings.thresholds.map(t => 
-          t.id === thresholdId 
-            ? { ...t, channels: t.channels.filter(c => c.id !== channelId) }
-            : t
-        )
-      });
-    }
-  };
-
-  const getChannelIcon = (type: string) => {
-    switch (type) {
-      case 'email': return Mail;
-      case 'phone': return Phone;
-      case 'itsm': return Webhook;
-      default: return Mail;
-    }
-  };
-
-  const getThreatIcon = (threatLevel: string) => {
-    switch (threatLevel) {
-      case 'truePositive': return ShieldAlert;
-      case 'highThreat': return ShieldAlert;
-      case 'mediumThreat': return Shield;
-      case 'lowThreat': return ShieldCheck;
-      case 'falsePositive': return ShieldX;
-      default: return Shield;
-    }
-  };
-
-  const getThreatColor = (threatLevel: string) => {
-    switch (threatLevel) {
-      case 'truePositive': return 'text-red-600';
-      case 'highThreat': return 'text-red-600';
-      case 'mediumThreat': return 'text-orange-600';
-      case 'lowThreat': return 'text-yellow-600';
-      case 'falsePositive': return 'text-gray-600';
-      default: return 'text-gray-600';
-    }
-  };
-
-  const getThreatLabel = (key: string) => {
-    switch (key) {
-      case 'truePositive': return 'True Positive';
-      case 'highThreat': return 'High Threat';
-      case 'mediumThreat': return 'Medium Threat';
-      case 'lowThreat': return 'Low Threat';
-      case 'falsePositive': return 'False Positive';
-      default: return key;
-    }
-  };
-
-  if (!SHOW_CONTENT) {
-    // A blank white page reads as a crash in a user test, so the page says it
-    // is empty on purpose. Same container as every other page, so the layout
-    // stays consistent when the content returns.
-    return (
-      <div className="flex-1 p-6 overflow-auto">
-        <div className="flex flex-col items-center justify-center py-32 text-center">
-          <div className="w-12 h-12 rounded-[8px] bg-[#f1f4f5] flex items-center justify-center mb-4">
-            <Bell className="w-5 h-5 text-[#b7c4c9]" />
-          </div>
-          <p className="text-sm text-[#6b828c]">Nothing here yet</p>
-        </div>
-      </div>
-    );
-  }
+  const onAddItsm = onNavigate ? () => onNavigate('settings?focus=integrations') : undefined;
 
   return (
-    <div className="flex-1 p-6 overflow-auto">
-      <div>
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl text-[#092E3F] mb-2">Notification Settings</h1>
-          <p className="text-[#092E3F]/60">
-            Configure how and when you want to be notified about incidents, ingestion anomalies, and budget alerts
-          </p>
-        </div>
-
-        {/* Incident Notifications */}
-        <div className="mb-8 bg-white rounded-[8px] border border-[var(--stroke)] overflow-hidden">
-          <div className="bg-[#092E3F] px-6 py-4 flex items-center gap-3">
-            <AlertTriangle className="w-6 h-6 text-white" />
-            <h2 className="text-xl text-white">Incident Notifications</h2>
-          </div>
-
-          <div className="p-6 space-y-6">
-            {/* Event Types */}
+    <div className="flex-1 bg-gradient-to-br from-gray-50 to-gray-100 overflow-auto">
+      <div className="p-6 max-w-[1280px]">
+        <div className="flex items-start justify-between gap-4 mb-6 flex-wrap">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-[8px] bg-[#092E3F] flex items-center justify-center shrink-0">
+              <Bell className="w-5 h-5 text-white" />
+            </div>
             <div>
-              <h3 className="text-sm uppercase tracking-wider text-[#092E3F]/60 mb-4">Notify me when</h3>
-              <div className="space-y-3">
-                {Object.entries(incidentSettings).filter(([key]) => key !== 'channels').map(([key, value]) => {
-                  const Icon = getThreatIcon(key);
-                  return (
-                    <label 
-                      key={key}
-                      className="flex items-center gap-3 p-3 rounded-[8px] border border-[var(--stroke)] hover:border-[#2A96A8]/30 transition-all cursor-pointer bg-white"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={value as boolean}
-                        onChange={(e) => setIncidentSettings({ ...incidentSettings, [key]: e.target.checked })}
-                        className="w-5 h-5 text-[#2A96A8] rounded-[4px] border-gray-300 focus:ring-[#2A96A8]"
-                      />
-                      <Icon className={`w-5 h-5 ${getThreatColor(key)}`} />
-                      <span className="text-[#092E3F]">{getThreatLabel(key)}</span>
-                    </label>
-                  );
-                })}
-              </div>
+              <h1 className="text-[#092E3F] text-xl font-semibold">Notifications</h1>
+              <p className="text-sm text-[#092E3F]/60">
+                {ws.single
+                  ? 'Choose who hears about what happens in your workspace, and how — by e-mail, SMS or a ticket.'
+                  : 'Choose who hears about what happens across your tenants, and how — by e-mail, SMS or a ticket.'}
+              </p>
             </div>
-
-            {/* Notification Channels */}
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-sm uppercase tracking-wider text-[#092E3F]/60">Notification Channels</h3>
-                <button
-                  onClick={() => setShowAddChannel('incident')}
-                  className="flex items-center gap-2 px-3 py-1.5 bg-[#2A96A8] text-white rounded-[8px] hover:bg-[#237d8d] transition-all text-sm"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add Channel
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {incidentSettings.channels.map(channel => {
-                  const Icon = getChannelIcon(channel.type);
-                  return (
-                    <div key={channel.id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-[8px] border border-[var(--stroke)]">
-                      <Icon className="w-4 h-4 text-[#2A96A8]" />
-                      <span className="text-sm text-[#092E3F] flex-1">
-                        {channel.type === 'itsm' ? `${channel.itsmType}: ${channel.value}` : channel.value}
-                      </span>
-                      <button
-                        onClick={() => removeChannelFromIncident(channel.id)}
-                        className="p-1 hover:bg-red-100 rounded-[8px] transition-colors"
-                      >
-                        <X className="w-4 h-4 text-red-600" />
-                      </button>
-                    </div>
-                  );
-                })}
-
-                {showAddChannel === 'incident' && (
-                  <div className="p-4 bg-[#2A96A8]/5 rounded-[8px] border border-[#2A96A8]/20 space-y-3">
-                    <div className="flex gap-2">
-                      <select
-                        value={newChannelType}
-                        onChange={(e) => setNewChannelType(e.target.value as any)}
-                        className="px-3 py-2 border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] focus:outline-none focus:ring-2 focus:ring-[#2A96A8]"
-                      >
-                        <option value="email">Email</option>
-                        <option value="phone">Phone</option>
-                        <option value="itsm">ITSM</option>
-                      </select>
-
-                      {newChannelType === 'itsm' && (
-                        <select
-                          value={newChannelItsm}
-                          onChange={(e) => setNewChannelItsm(e.target.value as any)}
-                          className="px-3 py-2 border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] focus:outline-none focus:ring-2 focus:ring-[#2A96A8]"
-                        >
-                          <option value="ServiceNow">ServiceNow</option>
-                          <option value="Jira">Jira</option>
-                          <option value="PagerDuty">PagerDuty</option>
-                          <option value="Slack">Slack</option>
-                        </select>
-                      )}
-
-                      <input
-                        type={newChannelType === 'email' ? 'email' : newChannelType === 'phone' ? 'tel' : 'text'}
-                        value={newChannelValue}
-                        onChange={(e) => setNewChannelValue(e.target.value)}
-                        placeholder={
-                          newChannelType === 'email' ? 'email@example.com' : 
-                          newChannelType === 'phone' ? '+1234567890' : 
-                          'Connection ID'
-                        }
-                        className="flex-1 px-3 py-2 border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] focus:outline-none focus:ring-2 focus:ring-[#2A96A8]"
-                      />
-
-                      <button
-                        onClick={addChannelToIncident}
-                        className="px-4 py-2 bg-[#2A96A8] text-white rounded-[8px] hover:bg-[#237d8d] transition-all text-sm"
-                      >
-                        Add
-                      </button>
-                      <button
-                        onClick={() => {
-                          setShowAddChannel(null);
-                          setNewChannelValue('');
-                        }}
-                        className="px-4 py-2 bg-gray-200 text-[#092E3F] rounded-[8px] hover:bg-gray-300 transition-all text-sm"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* ITSM Settings Link */}
-              <a
-                href="#"
-                onClick={(e) => {
-                  e.preventDefault();
-                  // Navigate to settings - this would be handled by the parent component
-                  alert('Navigate to Settings > Integrations > ITSM');
-                }}
-                className="inline-flex items-center gap-2 mt-4 px-4 py-2 bg-white border border-[#2A96A8] text-[#2A96A8] rounded-[8px] hover:bg-[#2A96A8]/5 transition-all text-sm"
-              >
-                <SettingsIcon className="w-4 h-4" />
-                Configure ITSM Connections
-                <ExternalLink className="w-3 h-3" />
-              </a>
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <span className="text-[11px] text-[#092E3F]/45">Prototype</span>
+            <div className="inline-flex p-0.5 bg-[#e8edef] rounded-[4px]" role="group" aria-label="Design version">
+              <Seg active={version === 'v1'} onClick={() => setVersion('v1')}>V1 · By trigger</Seg>
+              <Seg active={version === 'v2'} onClick={() => setVersion('v2')}>V2 · Columns</Seg>
             </div>
           </div>
         </div>
 
-        {/* Ingestion Anomaly Notifications */}
-        <div className="mb-8 bg-white rounded-[8px] border border-[var(--stroke)] overflow-hidden">
-          <div className="bg-[#092E3F] px-6 py-4 flex items-center gap-3">
-            <TrendingUp className="w-6 h-6 text-white" />
-            <h2 className="text-xl text-white">Ingestion Anomaly Notifications</h2>
-          </div>
-
-          <div className="p-6">
-            <h3 className="text-sm uppercase tracking-wider text-[#092E3F]/60 mb-4">Thresholds</h3>
-            <div className="space-y-4">
-              {anomalySettings.thresholds.map((threshold) => (
-                <div key={threshold.id} className="p-4 bg-gray-50 rounded-[8px] border border-[var(--stroke)]">
-                  <div className="flex items-start gap-4 mb-3">
-                    <div className="flex-1">
-                      <div className="text-sm text-[#092E3F] mb-1">
-                        If any budget is <span className="font-medium">{threshold.condition}</span>
-                        {threshold.value && <span className="font-medium"> {threshold.value}{threshold.condition.includes('%') ? '%' : ''}</span>}
-                      </div>
-                      {threshold.action && (
-                        <div className="inline-flex items-center gap-1 px-2 py-1 bg-amber-100 text-amber-800 rounded-[8px] text-xs mt-1">
-                          ⚠️ {threshold.action}
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => setShowAddChannel(`anomaly-${threshold.id}`)}
-                      className="flex items-center gap-1 px-2 py-1 bg-[#2A96A8] text-white rounded-[8px] hover:bg-[#237d8d] transition-all text-xs"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Add
-                    </button>
-                  </div>
-
-                  {threshold.channels.length > 0 && (
-                    <div className="space-y-2">
-                      {threshold.channels.map(channel => {
-                        const Icon = getChannelIcon(channel.type);
-                        return (
-                          <div key={channel.id} className="flex items-center gap-2 p-2 bg-white rounded-[8px] border border-[var(--stroke)]">
-                            <Icon className="w-3 h-3 text-[#2A96A8]" />
-                            <span className="text-xs text-[#092E3F] flex-1">
-                              {channel.type === 'itsm' ? `${channel.itsmType}: ${channel.value}` : channel.value}
-                            </span>
-                            <button
-                              onClick={() => removeChannelFromThreshold(threshold.id, channel.id, 'anomaly')}
-                              className="p-0.5 hover:bg-red-100 rounded-[8px] transition-colors"
-                            >
-                              <X className="w-3 h-3 text-red-600" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {showAddChannel === `anomaly-${threshold.id}` && (
-                    <div className="mt-3 p-3 bg-[#2A96A8]/5 rounded-[8px] border border-[#2A96A8]/20 space-y-2">
-                      <div className="flex gap-2">
-                        <select
-                          value={newChannelType}
-                          onChange={(e) => setNewChannelType(e.target.value as any)}
-                          className="px-2 py-1 border border-[var(--stroke)] rounded-[8px] text-xs text-[#092E3F] focus:outline-none focus:ring-2 focus:ring-[#2A96A8]"
-                        >
-                          <option value="email">Email</option>
-                          <option value="phone">Phone</option>
-                          <option value="itsm">ITSM</option>
-                        </select>
-
-                        {newChannelType === 'itsm' && (
-                          <select
-                            value={newChannelItsm}
-                            onChange={(e) => setNewChannelItsm(e.target.value as any)}
-                            className="px-2 py-1 border border-[var(--stroke)] rounded-[8px] text-xs text-[#092E3F] focus:outline-none focus:ring-2 focus:ring-[#2A96A8]"
-                          >
-                            <option value="ServiceNow">ServiceNow</option>
-                            <option value="Jira">Jira</option>
-                            <option value="PagerDuty">PagerDuty</option>
-                            <option value="Slack">Slack</option>
-                          </select>
-                        )}
-
-                        <input
-                          type={newChannelType === 'email' ? 'email' : newChannelType === 'phone' ? 'tel' : 'text'}
-                          value={newChannelValue}
-                          onChange={(e) => setNewChannelValue(e.target.value)}
-                          placeholder={
-                            newChannelType === 'email' ? 'email@example.com' : 
-                            newChannelType === 'phone' ? '+1234567890' : 
-                            'Connection ID'
-                          }
-                          className="flex-1 px-2 py-1 border border-[var(--stroke)] rounded-[8px] text-xs text-[#092E3F] focus:outline-none focus:ring-2 focus:ring-[#2A96A8]"
-                        />
-
-                        <button
-                          onClick={() => addChannelToThreshold(threshold.id, 'anomaly')}
-                          className="px-3 py-1 bg-[#2A96A8] text-white rounded-[8px] hover:bg-[#237d8d] transition-all text-xs"
-                        >
-                          Add
-                        </button>
-                        <button
-                          onClick={() => {
-                            setShowAddChannel(null);
-                            setNewChannelValue('');
-                          }}
-                          className="px-3 py-1 bg-gray-200 text-[#092E3F] rounded-[8px] hover:bg-gray-300 transition-all text-xs"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Ingestion Budget Notifications */}
-        <div className="mb-8 bg-white rounded-[8px] border border-[var(--stroke)] overflow-hidden">
-          <div className="bg-[#092E3F] px-6 py-4 flex items-center gap-3">
-            <Wallet className="w-6 h-6 text-white" />
-            <h2 className="text-xl text-white">Ingestion Budget Notifications</h2>
-          </div>
-
-          <div className="p-6">
-            <h3 className="text-sm uppercase tracking-wider text-[#092E3F]/60 mb-4">Thresholds</h3>
-            <div className="space-y-4">
-              {budgetSettings.thresholds.map((threshold) => (
-                <div key={threshold.id} className="p-4 bg-gray-50 rounded-[8px] border border-[var(--stroke)]">
-                  <div className="flex items-start gap-4 mb-3">
-                    <div className="flex-1">
-                      <div className="text-sm text-[#092E3F] mb-1">
-                        If any budget is <span className="font-medium">{threshold.condition}</span>
-                        {threshold.value && <span className="font-medium"> {threshold.value}{threshold.condition.includes('%') ? '%' : ''}</span>}
-                      </div>
-                      {threshold.action && (
-                        <div className="inline-flex items-center gap-1 px-2 py-1 bg-amber-100 text-amber-800 rounded-[8px] text-xs mt-1">
-                          ⚠️ {threshold.action}
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      onClick={() => setShowAddChannel(`budget-${threshold.id}`)}
-                      className="flex items-center gap-1 px-2 py-1 bg-[#2A96A8] text-white rounded-[8px] hover:bg-[#237d8d] transition-all text-xs"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Add
-                    </button>
-                  </div>
-
-                  {threshold.channels.length > 0 && (
-                    <div className="space-y-2">
-                      {threshold.channels.map(channel => {
-                        const Icon = getChannelIcon(channel.type);
-                        return (
-                          <div key={channel.id} className="flex items-center gap-2 p-2 bg-white rounded-[8px] border border-[var(--stroke)]">
-                            <Icon className="w-3 h-3 text-[#2A96A8]" />
-                            <span className="text-xs text-[#092E3F] flex-1">
-                              {channel.type === 'itsm' ? `${channel.itsmType}: ${channel.value}` : channel.value}
-                            </span>
-                            <button
-                              onClick={() => removeChannelFromThreshold(threshold.id, channel.id, 'budget')}
-                              className="p-0.5 hover:bg-red-100 rounded-[8px] transition-colors"
-                            >
-                              <X className="w-3 h-3 text-red-600" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {showAddChannel === `budget-${threshold.id}` && (
-                    <div className="mt-3 p-3 bg-[#2A96A8]/5 rounded-[8px] border border-[#2A96A8]/20 space-y-2">
-                      <div className="flex gap-2">
-                        <select
-                          value={newChannelType}
-                          onChange={(e) => setNewChannelType(e.target.value as any)}
-                          className="px-2 py-1 border border-[var(--stroke)] rounded-[8px] text-xs text-[#092E3F] focus:outline-none focus:ring-2 focus:ring-[#2A96A8]"
-                        >
-                          <option value="email">Email</option>
-                          <option value="phone">Phone</option>
-                          <option value="itsm">ITSM</option>
-                        </select>
-
-                        {newChannelType === 'itsm' && (
-                          <select
-                            value={newChannelItsm}
-                            onChange={(e) => setNewChannelItsm(e.target.value as any)}
-                            className="px-2 py-1 border border-[var(--stroke)] rounded-[8px] text-xs text-[#092E3F] focus:outline-none focus:ring-2 focus:ring-[#2A96A8]"
-                          >
-                            <option value="ServiceNow">ServiceNow</option>
-                            <option value="Jira">Jira</option>
-                            <option value="PagerDuty">PagerDuty</option>
-                            <option value="Slack">Slack</option>
-                          </select>
-                        )}
-
-                        <input
-                          type={newChannelType === 'email' ? 'email' : newChannelType === 'phone' ? 'tel' : 'text'}
-                          value={newChannelValue}
-                          onChange={(e) => setNewChannelValue(e.target.value)}
-                          placeholder={
-                            newChannelType === 'email' ? 'email@example.com' : 
-                            newChannelType === 'phone' ? '+1234567890' : 
-                            'Connection ID'
-                          }
-                          className="flex-1 px-2 py-1 border border-[var(--stroke)] rounded-[8px] text-xs text-[#092E3F] focus:outline-none focus:ring-2 focus:ring-[#2A96A8]"
-                        />
-
-                        <button
-                          onClick={() => addChannelToThreshold(threshold.id, 'budget')}
-                          className="px-3 py-1 bg-[#2A96A8] text-white rounded-[8px] hover:bg-[#237d8d] transition-all text-xs"
-                        >
-                          Add
-                        </button>
-                        <button
-                          onClick={() => {
-                            setShowAddChannel(null);
-                            setNewChannelValue('');
-                          }}
-                          className="px-3 py-1 bg-gray-200 text-[#092E3F] rounded-[8px] hover:bg-gray-300 transition-all text-xs"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        {version === 'v1'
+          ? <ByTrigger flash={flash} onAddItsm={onAddItsm} />
+          : <NotificationsColumns flash={flash} onAddItsm={onAddItsm} />}
       </div>
+    </div>
+  );
+}
+
+function Seg({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[4px] text-xs font-medium transition-colors ${
+        active
+          ? 'bg-white text-[#092E3F] shadow-[0px_1px_2px_0px_rgba(9,46,63,0.10)]'
+          : 'text-[#092E3F]/55 hover:text-[#092E3F]/80'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+// ─── V1 · by trigger ─────────────────────────────────────────────────────────
+
+function ByTrigger({ flash, onAddItsm }: { flash: string | null; onAddItsm?: () => void }) {
+  const ws = useWorkspace();
+  const rules = useNotifyRules();
+
+  // Everyone already on some trigger, so adding them to the next is a click.
+  const known = (kind: PersonKind) =>
+    [...new Set(rules.flatMap(r => r.channels).filter(c => channelKind(c) === kind))];
+
+  return (
+        <div className="space-y-6">
+          {SECTIONS.map(section => {
+            const sectionRules = rules.filter(r => r.section === section.id);
+            const covered = sectionRules.filter(r => r.channels.length > 0).length;
+            const all = covered === sectionRules.length;
+            return (
+              <section
+                key={section.id}
+                id={`notify-${section.id}`}
+                className={`${TABLE_SHELL} scroll-mt-6 transition-shadow ${
+                  flash === section.id ? 'ring-2 ring-[#2A96A8]/40' : ''
+                }`}
+              >
+                <div className="flex items-center gap-3 px-5 py-4 border-b border-[var(--stroke)]">
+                  <span className="w-8 h-8 shrink-0 flex items-center justify-center rounded-[8px] bg-[#e5f2f4]">
+                    <section.icon className="w-4 h-4 text-[#2A96A8]" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-base font-semibold text-[#092E3F]">{section.title}</h2>
+                      {/* One setup for the whole MSSP, not one per tenant — a
+                          decision, not a gap: the same people watch the book. */}
+                      {!ws.single && (
+                        <span
+                          title="Set once and applied to every tenant"
+                          className="px-1.5 py-0.5 rounded-[4px] text-[10px] font-medium bg-gray-100 text-[#5c707a]"
+                        >
+                          All tenants
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm text-[#5c707a]">{section.description}</p>
+                  </div>
+                  <span className={`shrink-0 text-xs ${all ? 'text-[#5c707a]' : 'text-[#092E3F]'}`}>
+                    {all
+                      ? 'Every trigger notifies someone'
+                      : covered === 0
+                        ? 'Nobody is notified yet'
+                        : `${sectionRules.length - covered} of ${sectionRules.length} notify nobody`}
+                  </span>
+                </div>
+
+                <div className={GRID_SCROLL}>
+                  <div className="min-w-max min-[1180px]:min-w-0">
+                    <div className={`${COLS} ${GRID_HEAD}`}>
+                      <span>When</span>
+                      <span>E-mail</span>
+                      <span>SMS</span>
+                      <span className="flex items-center justify-between gap-2">
+                        Ticket
+                        {onAddItsm && (
+                          <button
+                            type="button"
+                            onClick={onAddItsm}
+                            title="Connect another ITSM in Settings › Third-party apps"
+                            className="inline-flex items-center gap-1 -my-1 h-6 px-1.5 rounded-[4px] normal-case tracking-normal text-xs font-medium text-[#2A96A8] hover:bg-[#2A96A8]/10 transition-colors"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Add ITSM
+                          </button>
+                        )}
+                      </span>
+                    </div>
+
+                    <div className={GRID_BODY}>
+                      {sectionRules.map(rule => (
+                        <RuleRow
+                          key={rule.id}
+                          rule={rule}
+                          flash={flash === rule.id}
+                          knownEmails={known('email')}
+                          knownPhones={known('sms')}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+  );
+}
+
+// ─── one trigger ─────────────────────────────────────────────────────────────
+
+function RuleRow({ rule, flash, knownEmails, knownPhones }: {
+  rule: NotifyRule;
+  flash: boolean;
+  knownEmails: string[];
+  knownPhones: string[];
+}) {
+  const nobody = rule.channels.length === 0;
+  return (
+    <div
+      id={`notify-rule-${rule.id}`}
+      className={`${COLS} ${GRID_ROW_BASE} items-start scroll-mt-24 ${
+        flash ? 'bg-[#2A96A8]/[0.06]' : 'hover:bg-[#fafbfb]'
+      }`}
+    >
+      <div className="min-w-0 pt-1">
+        <p className="text-sm text-[#092E3F]">{rule.when}</p>
+        {rule.detail && <p className="text-xs text-[#87999f] mt-0.5">{rule.detail}</p>}
+        {nobody && (
+          <p className="flex items-center gap-1 mt-1.5 text-[11px] text-[#5c707a]">
+            <BellOff className="w-3 h-3" />
+            Nobody is notified
+          </p>
+        )}
+      </div>
+      <PeopleCell rule={rule} kind="email" known={knownEmails} />
+      <PeopleCell rule={rule} kind="sms" known={knownPhones} />
+      <TicketCell rule={rule} />
+    </div>
+  );
+}
+
+// ─── e-mail / SMS ────────────────────────────────────────────────────────────
+
+function PeopleCell({ rule, kind, known }: { rule: NotifyRule; kind: PersonKind; known: string[] }) {
+  const meta = KIND_META[kind];
+  const values = rule.channels.filter(c => channelKind(c) === kind);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { if (adding) inputRef.current?.focus(); }, [adding]);
+
+  const close = () => { setAdding(false); setDraft(''); setError(null); };
+
+  const add = (raw: string) => {
+    const parts = meta.split(raw).map(p => p.trim()).filter(Boolean);
+    if (parts.length === 0) { close(); return; }
+    const bad = parts.find(p => !meta.valid(p));
+    if (bad) { setError(meta.invalid); return; }
+    setRuleChannels(rule.id, cs => [...cs, ...parts.filter(p => !cs.includes(p))]);
+    setDraft('');
+    setError(null);
+    inputRef.current?.focus();
+  };
+
+  const remove = (value: string) => {
+    setRuleChannels(rule.id, cs => cs.filter(c => c !== value));
+    toast(`${value} removed from “${rule.when}”`, {
+      action: { label: 'Undo', onClick: () => setRuleChannels(rule.id, cs => (cs.includes(value) ? cs : [...cs, value])) },
+    });
+  };
+
+  const suggestions = known
+    .filter(k => !values.includes(k) && k.toLowerCase().includes(draft.trim().toLowerCase()))
+    .slice(0, 5);
+
+  return (
+    <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+      {values.map(v => (
+        <span
+          key={v}
+          className="group inline-flex items-center gap-1 max-w-full h-7 pl-2 pr-1 rounded-[4px] bg-[#2A96A8]/10 text-xs text-[#092E3F]"
+        >
+          <span className="truncate">{v}</span>
+          <button
+            type="button"
+            onClick={() => remove(v)}
+            aria-label={`Remove ${v}`}
+            title="Remove"
+            className="w-5 h-5 shrink-0 flex items-center justify-center rounded-[4px] text-[#092E3F]/50 hover:text-[#092E3F] hover:bg-[#2A96A8]/15 transition-colors"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </span>
+      ))}
+
+      {adding ? (
+        <div className="relative w-full">
+          <input
+            ref={inputRef}
+            value={draft}
+            onChange={e => { setDraft(e.target.value); setError(null); }}
+            onKeyDown={e => {
+              if (e.key === 'Enter') { e.preventDefault(); add(draft); }
+              if (e.key === 'Escape') close();
+            }}
+            onBlur={() => { if (!draft.trim()) close(); }}
+            placeholder={meta.placeholder}
+            aria-invalid={!!error}
+            className={`w-full h-7 px-2 rounded-[4px] border bg-white text-xs text-[#092E3F] placeholder:text-[#87999f]
+                        focus:outline-none focus:ring-2 ${
+                          error ? 'border-red-400 focus:ring-red-200' : 'border-[var(--stroke)] focus:ring-[#2A96A8]/30 focus:border-[#2A96A8]'
+                        }`}
+          />
+          {error ? (
+            <p className="mt-1 text-[11px] text-red-600">{error}</p>
+          ) : (
+            <p className="mt-1 text-[11px] text-[#87999f]">Enter to add · Esc to cancel</p>
+          )}
+          {suggestions.length > 0 && !error && (
+            <div className="absolute left-0 right-0 top-8 z-20 py-1 bg-white border border-[var(--stroke)] rounded-[4px] shadow-lg">
+              <p className="px-2.5 pt-1 pb-1.5 text-[10px] font-medium uppercase tracking-wide text-[#87999f]">
+                Already notified elsewhere
+              </p>
+              {suggestions.map(s => (
+                <button
+                  key={s}
+                  type="button"
+                  // Before the input's blur, so the click lands.
+                  onMouseDown={e => { e.preventDefault(); add(s); }}
+                  className="w-full text-left px-2.5 py-1.5 text-xs text-[#092E3F] hover:bg-[#fafbfb] truncate"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          className="inline-flex items-center gap-1 h-7 px-2 rounded-[4px] border border-dashed border-[#c9d3d6] text-xs text-[#5c707a]
+                     hover:border-[#2A96A8] hover:text-[#2A96A8] transition-colors"
+        >
+          <Plus className="w-3 h-3" />
+          {values.length ? 'Add' : kind === 'email' ? 'Add e-mail' : 'Add number'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ─── ticket ──────────────────────────────────────────────────────────────────
+
+function TicketCell({ rule }: { rule: NotifyRule }) {
+  const toggle = (itsm: string) =>
+    setRuleChannels(rule.id, cs => (cs.includes(itsm) ? cs.filter(c => c !== itsm) : [...cs, itsm]));
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {CONNECTED_ITSM.map(itsm => {
+        const on = rule.channels.includes(itsm);
+        const logo = itsmLogo(itsm);
+        return (
+          <button
+            key={itsm}
+            type="button"
+            aria-pressed={on}
+            onClick={() => toggle(itsm)}
+            title={on ? `Stop raising a ${itsm} ticket` : `Raise a ${itsm} ticket`}
+            className={`inline-flex items-center gap-1.5 h-7 px-2 rounded-[4px] border text-xs transition-colors ${
+              on
+                ? 'border-[#2A96A8] bg-[#2A96A8]/10 text-[#092E3F]'
+                : 'border-[var(--stroke)] bg-white text-[#87999f] hover:border-[#2A96A8]/50 hover:text-[#092E3F]'
+            }`}
+          >
+            {logo && (
+              <img
+                src={logo}
+                alt=""
+                className={`w-3.5 h-3.5 object-contain transition ${on ? '' : 'grayscale opacity-50'}`}
+              />
+            )}
+            {itsm}
+            {on && <Check className="w-3 h-3 text-[#2A96A8]" />}
+          </button>
+        );
+      })}
     </div>
   );
 }
