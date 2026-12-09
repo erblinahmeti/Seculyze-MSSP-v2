@@ -1,17 +1,19 @@
+import { ListTitle, MenuButton, SearchBox, Segmented } from './Toolbar';
 import { useState, useMemo } from 'react';
 import { toast } from 'sonner@2.0.3';
 import {
-  Workflow, Plus, Copy, MoreHorizontal, Search, Trash2,
-  ShieldCheck, ChevronRight, AlertTriangle, Sparkles, List, LayoutGrid, ScrollText,
+  Workflow, Plus, Copy, MoreHorizontal, Trash2,
+  ShieldCheck, ChevronRight, AlertTriangle, ScrollText,
+  Filter,
 } from 'lucide-react';
 import {
   TRIGGER_BY_ID, CONDITION_BY_ID, ACTION_BY_ID,
   actionChangesCustomerSystems,
-  GROUP_LABEL, GROUP_SHORT, emptyFlow, cloneFlow as makeCopy, makeKey,
+  GROUP_LABEL, emptyFlow, cloneFlow as makeCopy, makeKey,
   type Flow, type Group, type TriggerId,
 } from './flowRegister';
 import {
-  RECOMMENDATIONS, recommendationToFlow, recScope, type Recommendation,
+  RECOMMENDATIONS, recommendationToFlow, type Recommendation,
 } from './flowRecommendations';
 import FlowBuilderAB from './FlowBuilderAB';
 import Switch from './Switch';
@@ -25,16 +27,64 @@ import ConfirmStopDialog from './ConfirmStopDialog';
 import FlowColumnsBuilder from './FlowColumnsBuilder';
 import { TABLE_SHELL, TABLE_HEAD, TABLE_TH, TABLE_BODY, TABLE_ROW, TABLE_TD } from './tableStyles';
 
-type Tab = 'recommended' | 'mine';
-type View = 'list' | 'cards';
+type Show = 'all' | 'recommended' | 'live' | 'paused';
+
+// ─── Attention and Action ────────────────────────────────────────────────────
+//
+// The same idea as the Incidents table: Attention says why a row wants a look,
+// Action is the one thing to do about it. A recommendation not yet switched on
+// is the main reason; a live flow changing systems with nobody approving is the
+// most urgent; a flow missing its trigger or actions can't run at all.
+
+type Att = 'unapproved' | 'recommended' | 'incomplete' | 'none';
+type Status = 'live' | 'paused' | 'new';
+
+interface Row {
+  key: string;
+  flow: Flow;
+  /** The recommendation this row is, or was adopted from. */
+  rec?: Recommendation;
+  /** False for a recommendation that isn't one of your flows yet. */
+  exists: boolean;
+  att: Att;
+  why?: string;
+  status: Status;
+}
+
+const ATT_RANK: Record<Att, number> = { unapproved: 0, recommended: 1, incomplete: 2, none: 3 };
+const ATT_LABEL: Record<Att, string> = {
+  unapproved: 'No approval',
+  recommended: 'Recommended',
+  incomplete: 'Incomplete',
+  none: 'No attention',
+};
+const ATT_BADGE: Record<Att, string> = {
+  unapproved: 'bg-[#b73520] text-white',
+  recommended: 'bg-[#2a96a8] text-white',
+  incomplete: 'bg-[#f7efdf] text-[#c07d1e]',
+  none: 'bg-gray-100 text-gray-500',
+};
+const ACT_LABEL: Record<Exclude<Att, 'none'>, string> = {
+  unapproved: 'Add approval',
+  recommended: 'Enable',
+  incomplete: 'Finish setup',
+};
+const STATUS_LABEL: Record<Status, string> = { live: 'Live', paused: 'Paused', new: 'Not added' };
+
+function withAttention(r: Omit<Row, 'att' | 'why' | 'status'>, here: string | null): Row {
+  const { flow, rec, exists } = r;
+  const status: Status = !exists ? 'new' : flow.isActive ? 'live' : 'paused';
+  if (exists && flow.isActive && unapproved(flow)) {
+    return { ...r, status, att: 'unapproved', why: `Changes ${here ? 'your' : 'customer'} systems with no human in the loop.` };
+  }
+  if (rec && !flow.isActive) return { ...r, status, att: 'recommended', why: rec.reason };
+  if (exists && (!flow.trigger || flow.actions.length === 0)) {
+    return { ...r, status, att: 'incomplete', why: !flow.trigger ? 'No trigger yet, so it can’t run.' : 'No actions yet, so it does nothing.' };
+  }
+  return { ...r, status, att: 'none' };
+}
 
 const GROUPS: Group[] = ['alert', 'schedule', 'platform'];
-
-const GROUP_CHIP: Record<Group, string> = {
-  alert: 'bg-[#eef1f3] text-[#5c707a]',
-  schedule: 'bg-[#eef1f3] text-[#5c707a]',
-  platform: 'bg-[#eef1f3] text-[#5c707a]',
-};
 
 const groupOf = (f: Flow): Group | null => (f.trigger ? TRIGGER_BY_ID[f.trigger].group : null);
 
@@ -135,25 +185,15 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState<Group | 'all'>('all');
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('recommended');
+  const [show, setShow] = useState<Show>('all');
   // `null` is closed; a string scopes the log to that flow, '' to everything.
   const [auditFor, setAuditFor] = useState<string | null>(null);
-  const [view, setView] = useState<View>('list');
   /** The flow being deleted, while the dialog is up. */
   const [deleting, setDeleting] = useState<Flow | null>(null);
   /** The flow being switched on, while its review is up. */
   const [enabling, setEnabling] = useState<Flow | null>(null);
   /** The stop waiting to be confirmed — a toggle, or a save that turns it off. */
   const [stopping, setStopping] = useState<{ flow: Flow; save?: Flow } | null>(null);
-
-  const filtered = useMemo(() => flows.filter(f => {
-    if (groupFilter !== 'all' && groupOf(f) !== groupFilter) return false;
-    const q = search.toLowerCase();
-    return !q
-      || f.name.toLowerCase().includes(q)
-      || (f.trigger ? TRIGGER_BY_ID[f.trigger].name.toLowerCase().includes(q) : false)
-      || f.actions.some(a => ACTION_BY_ID[a.action].name.toLowerCase().includes(q));
-  }), [flows, search, groupFilter]);
 
   const activeCount = flows.filter(f => f.isActive).length;
   const changingCount = flows.filter(f =>
@@ -165,13 +205,33 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
   // first two apart so an existing-but-paused flow isn't offered as if it were
   // new.
   const adoptedOf = (r: Recommendation) => flows.find(f => f.name === r.name || f.name === ORIGINAL_NAME[r.id]);
-  const recOn = (r: Recommendation) => !!adoptedOf(r)?.isActive;
-  const openRecs = recsHere.filter(r => !recOn(r));
 
-  const recs = useMemo(() => recsHere.filter(r => {
+  // Every row of the one table: each flow you have, then each recommendation
+  // not yet made into one. A recommendation you adopted is just that flow —
+  // still flagged as recommended while it is switched off.
+  const rows = useMemo<Row[]>(() => {
+    const own: Row[] = flows.map(f => {
+      const rec = recsHere.find(r => f.name === r.name || f.name === ORIGINAL_NAME[r.id]);
+      return withAttention({ key: f.id, flow: f, rec, exists: true }, here);
+    });
+    const notYet: Row[] = recsHere
+      .filter(r => !own.some(o => o.rec?.id === r.id))
+      .map(r => withAttention({ key: r.id, flow: recommendationToFlow(r), rec: r, exists: false }, here));
+    return [...own, ...notYet].sort((a, b) => ATT_RANK[a.att] - ATT_RANK[b.att]);
+  }, [flows, recsHere, here]);
+
+  const byTrigger = useMemo(() => rows.filter(({ flow: f, rec }) => {
+    if (groupFilter !== 'all' && groupOf(f) !== groupFilter) return false;
     const q = search.toLowerCase();
-    return !q || r.name.toLowerCase().includes(q) || r.reason.toLowerCase().includes(q);
-  }), [search, recsHere]);
+    return !q
+      || f.name.toLowerCase().includes(q)
+      || (rec ? rec.name.toLowerCase().includes(q) || rec.reason.toLowerCase().includes(q) : false)
+      || (f.trigger ? TRIGGER_BY_ID[f.trigger].name.toLowerCase().includes(q) : false)
+      || f.actions.some(a => ACTION_BY_ID[a.action].name.toLowerCase().includes(q));
+  }), [rows, search, groupFilter]);
+
+  const shown = byTrigger.filter(r =>
+    show === 'all' ? true : show === 'recommended' ? r.att === 'recommended' : r.status === show);
 
   const adopt = (r: Recommendation) => setEditing(adoptedOf(r) ?? fresh(recommendationToFlow(r)));
 
@@ -381,152 +441,66 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
           />
         </div>
 
-        {/* Tabs — recommendations first, because that is what the page is for.
-            Your own flows are one click away and keep their own filters. */}
-        <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-          <div className="flex items-center gap-1 bg-[#eef1f3] rounded-[8px] p-1">
-            {([
-              ['recommended', 'Recommended', openRecs.length],
-              ['mine', 'Your flows', flows.length],
-            ] as [Tab, string, number | null][]).map(
-              ([id, label, n]) => (
-                <button
-                  key={id}
-                  onClick={() => setTab(id as Tab)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] text-xs font-medium transition-colors ${
-                    tab === id ? 'bg-white text-[#092E3F] shadow-sm' : 'text-[#092E3F]/60 hover:text-[#092E3F]'
-                  }`}
-                >
-                  {label}
-                  {n !== null && (
-                    <span className={`px-1.5 py-0.5 rounded-[8px] text-[10px] ${
-                      tab === id ? 'bg-[#eef1f3] text-[#5c707a]' : 'bg-white/60 text-[#87999f]'
-                    }`}>
-                      {n}
-                    </span>
-                  )}
-                </button>
-              ))}
-          </div>
-
-          {tab === 'recommended' && (
-            <div className="flex items-center gap-1 bg-[#eef1f3] rounded-[8px] p-1">
-              {([['list', List, 'List view'], ['cards', LayoutGrid, 'Card view']] as const).map(([id, Icon, title]) => (
-                <button
-                  key={id}
-                  onClick={() => setView(id as View)}
-                  title={title}
-                  className={`w-7 h-7 flex items-center justify-center rounded-[8px] transition-colors ${
-                    view === id ? 'bg-white text-[#092E3F] shadow-sm' : 'text-[#6b828c] hover:text-[#092E3F]'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                </button>
-              ))}
-            </div>
-          )}
+        {/* One list: what Seculyze recommends switching on, and every flow you
+            already have, live or paused. Like Incidents, Attention says what
+            needs a look and Action is the one thing to do about it. */}
+        <ListTitle title="Flows" count={shown.length} />
+        <div className="flex items-center gap-3 mb-3 flex-wrap">
+          <SearchBox value={search} onChange={setSearch} placeholder="Search flows, triggers, actions…" />
+          <Segmented<Show>
+            value={show}
+            onChange={setShow}
+            options={[
+              { id: 'all', label: 'All', count: byTrigger.length },
+              { id: 'recommended', label: 'Recommended', count: byTrigger.filter(r => r.att === 'recommended').length },
+              { id: 'live', label: 'Live', count: byTrigger.filter(r => r.status === 'live').length },
+              { id: 'paused', label: 'Paused', count: byTrigger.filter(r => r.status === 'paused').length },
+            ]}
+          />
+          <MenuButton
+            label="Trigger"
+            icon={Filter}
+            value={groupFilter}
+            onChange={v => setGroupFilter(v as Group | 'all')}
+            align="right"
+            options={(['all', ...GROUPS] as const).map(o => ({ value: o, label: o === 'all' ? 'All triggers' : GROUP_LABEL[o as Group] }))}
+          />
         </div>
 
-        {tab === 'recommended' && (
-          <>
-            <div className="flex items-center gap-3 mb-4 flex-wrap">
-              <div className="relative flex-1 min-w-[220px] max-w-md">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6b828c]" />
-                <input
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  placeholder="Search recommendations…"
-                  className="w-full pl-9 pr-3 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] placeholder:text-[#b7c4c9] focus:outline-none focus:border-[#2A96A8]"
-                />
-              </div>
-            </div>
-
-            {view === 'list'
-              ? <RecList recs={recs} on={recOn} adopted={adoptedOf} onToggle={toggleRec} onReview={adopt} />
-              : <RecCards recs={recs} on={recOn} adopted={adoptedOf} onToggle={toggleRec} onReview={adopt} />}
-
-            {recs.length === 0 && (
-              <div className="text-center py-12 bg-white border border-[var(--stroke)] rounded-[8px]">
-                <Sparkles className="w-10 h-10 text-gray-300 mx-auto mb-3" />
-                <p className="text-sm text-gray-500">No recommendations match</p>
-              </div>
-            )}
-          </>
-        )}
-
-        {tab === 'mine' && (
-          <>
-        {/* Filters */}
-        <div className="flex items-center gap-3 mb-4 flex-wrap">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#6b828c]" />
-            <input
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Search flows, triggers, actions…"
-              className="w-full pl-9 pr-3 py-2 bg-white border border-[var(--stroke)] rounded-[8px] text-sm text-[#092E3F] placeholder:text-[#b7c4c9] focus:outline-none focus:border-[#2A96A8]"
-            />
-          </div>
-          <div className="flex items-center gap-1 bg-[#eef1f3] rounded-[8px] p-1">
-            {(['all', ...GROUPS] as const).map(o => (
-              <button
-                key={o}
-                onClick={() => setGroupFilter(o as Group | 'all')}
-                className={`px-2.5 py-1 rounded-[8px] text-xs font-medium transition-colors ${
-                  groupFilter === o ? 'bg-white text-[#092E3F] shadow-sm' : 'text-[#092E3F]/60 hover:text-[#092E3F]'
-                }`}
-              >
-                {o === 'all' ? 'All triggers' : GROUP_LABEL[o as Group]}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Table */}
         <div className={TABLE_SHELL}>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className={TABLE_HEAD}>
                 <tr>
-                  {['Flow', 'Starts on', 'Only when', ...(here ? [] : ['Customers']), 'Status', 'Last run', 'Runs (30d)', 'Enabled'].map((h, i, all) => (
-                    <th key={h} className={`${TABLE_TH} ${i === all.length - 1 ? 'w-28' : ''}`}>{h}</th>
+                  {['Flow', 'Starts on', 'Only when', ...(here ? [] : ['Customers']), 'Attention', 'Action', 'Last run', 'Status'].map((h, i, all) => (
+                    <th key={h} className={`${TABLE_TH} ${i === all.length - 1 ? 'w-32' : ''}`}>{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className={TABLE_BODY}>
-                {filtered.map(flow => {
+                {shown.map(row => {
+                  const { flow, rec, exists } = row;
                   const t = flow.trigger ? TRIGGER_BY_ID[flow.trigger] : null;
-                  const risky = flow.isActive && unapproved(flow);
+                  const name = rec && !exists ? rec.name : here ? SINGLE_FLOW_NAME[flow.name] ?? flow.name : flow.name;
+                  const live = exists && flow.isActive;
+                  const open = () => (exists ? setEditing(flow) : rec && adopt(rec));
+                  const toggle = () => (exists ? toggleFlow(flow.id) : rec && toggleRec(rec));
+                  const conds = here ? flow.conditions.filter(c => c.id !== 'customers') : flow.conditions;
                   return (
-                    <tr
-                      key={flow.id}
-                      onClick={() => setEditing(flow)}
-                      className={`${TABLE_ROW} cursor-pointer align-top`}
-                    >
-                      <td className={TABLE_TD}>
+                    <tr key={row.key} onClick={open} className={`${TABLE_ROW} cursor-pointer align-top`}>
+                      <td className={`${TABLE_TD} min-w-[200px]`}>
                         <div className="flex items-center gap-2 mb-1">
-                          <span className="text-sm font-medium text-[#092E3F]">{here ? SINGLE_FLOW_NAME[flow.name] ?? flow.name : flow.name}</span>
+                          <span className="text-sm font-medium text-[#092E3F]">{name}</span>
                           {flow.isPrebuilt && (
                             <span className="px-1.5 py-0.5 rounded-[8px] text-[9px] font-semibold uppercase tracking-wide bg-[#eef1f3] text-[#5c707a]">Seculyze</span>
-                          )}
-                          {risky && (
-                            <span
-                              title={`Changes ${here ? 'your' : 'customer'} systems with no human in the loop`}
-                              className="flex items-center gap-1 px-1.5 py-0.5 rounded-[8px] text-[9px] font-semibold uppercase tracking-wide bg-[#f7e6e4] text-[#c2453d]"
-                            >
-                              <AlertTriangle className="w-2.5 h-2.5" />no approval
-                            </span>
                           )}
                         </div>
                         <div className="flex flex-wrap gap-1">
                           {flow.actions.slice(0, 4).map(a => {
                             const d = ACTION_BY_ID[a.action];
                             return (
-                              <span
-                                key={a.key}
-                                title={d.system}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[8px] text-[10px] font-medium bg-[#eef1f3] text-[#5c707a]"
-                              >
+                              <span key={a.key} title={d.system}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[8px] text-[10px] font-medium bg-[#eef1f3] text-[#5c707a]">
                                 {d.name}
                               </span>
                             );
@@ -537,30 +511,22 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
                         </div>
                       </td>
                       <td className={TABLE_TD}>
-                        {t ? (
-                          <>
-                            <p className="text-sm text-[#092E3F]">{t.name}</p>
-                            <p className="text-[10px] text-[#87999f] mt-0.5">
-                              <span className={`px-1.5 py-0.5 rounded-[8px] ${GROUP_CHIP[t.group]}`}>{GROUP_SHORT[t.group]}</span>
-                            </p>
-                          </>
-                        ) : <span className="text-sm text-[#87999f]">Not set</span>}
+                        {t
+                          ? <p className="text-sm text-[#092E3F]">{t.name}</p>
+                          : <span className="text-sm text-[#87999f]">Not set</span>}
                       </td>
                       <td className={TABLE_TD}>
-                        {(() => {
-                          const shown = here ? flow.conditions.filter(c => c.id !== 'customers') : flow.conditions;
-                          return shown.length === 0
-                            ? <span className="text-sm text-[#87999f]">Always</span>
-                            : (
-                              <>
-                                <p className="text-sm text-[#092E3F]">{CONDITION_BY_ID[shown[0].id].name}</p>
-                                <p className="text-[10px] text-[#87999f] mt-0.5 truncate max-w-[180px]">
-                                  {shown[0].operator} {shown[0].value}
-                                  {shown.length > 1 ? ` +${shown.length - 1}` : ''}
-                                </p>
-                              </>
-                            );
-                        })()}
+                        {conds.length === 0
+                          ? <span className="text-sm text-[#87999f]">Always</span>
+                          : (
+                            <>
+                              <p className="text-sm text-[#092E3F]">{CONDITION_BY_ID[conds[0].id].name}</p>
+                              <p className="text-[10px] text-[#87999f] mt-0.5 truncate max-w-[130px]">
+                                {conds[0].operator} {conds[0].value}
+                                {conds.length > 1 ? ` +${conds.length - 1}` : ''}
+                              </p>
+                            </>
+                          )}
                       </td>
                       {!here && (
                         <td className={TABLE_TD}>
@@ -569,32 +535,50 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
                           </span>
                         </td>
                       )}
-                      <td className={TABLE_TD}>
-                        <span className={`inline-flex items-center gap-1.5 text-sm ${flow.isActive ? 'text-[#2f7d52]' : 'text-[#87999f]'}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${flow.isActive ? 'bg-[#2f7d52]' : 'bg-[#b7c4c9]'}`} />
-                          {flow.isActive ? 'Active' : 'Draft'}
+                      <td className={`${TABLE_TD} min-w-[180px] max-w-[260px]`}>
+                        <span className={`inline-block px-3 py-1.5 rounded-[8px] text-xs whitespace-nowrap ${ATT_BADGE[row.att]}`}>
+                          {ATT_LABEL[row.att]}
                         </span>
+                        {row.why && (
+                          <p className="text-[11px] text-[#6b828c] mt-1.5 line-clamp-2" title={row.why}>{row.why}</p>
+                        )}
+                        {row.att === 'recommended' && rec && (
+                          <p className="text-[11px] text-[#2f7d52] mt-1">{rec.impact}</p>
+                        )}
+                      </td>
+                      <td className={TABLE_TD} onClick={e => e.stopPropagation()}>
+                        {row.att === 'none'
+                          ? <span className="text-sm text-[#87999f]">—</span>
+                          : (
+                            <>
+                              <button
+                                onClick={() => (row.att === 'recommended' ? toggle() : setEditing(flow))}
+                                className="px-2.5 py-1 rounded-[8px] text-[11px] font-medium whitespace-nowrap bg-white border border-[var(--stroke)] text-[#092E3F] hover:bg-[#092E3F] hover:text-white transition-colors"
+                              >
+                                {ACT_LABEL[row.att]}
+                              </button>
+                            </>
+                          )}
                       </td>
                       <td className={TABLE_TD}>
-                        <span className="text-sm text-[#6b828c]">{flow.lastRun ?? '—'}</span>
-                      </td>
-                      <td className={TABLE_TD}>
-                        <span className="text-sm text-[#6b828c]">{flow.runs30d ?? 0}</span>
+                        <p className="text-sm text-[#6b828c] whitespace-nowrap">{flow.lastRun ?? '—'}</p>
+                        {exists && (
+                          <p className="text-[11px] text-[#87999f] mt-0.5 whitespace-nowrap" title="Runs in the last 30 days">{flow.runs30d ?? 0} runs (30d)</p>
+                        )}
                       </td>
                       <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
-                        <div className="relative flex items-center gap-1">
-                          <Switch
-                            on={flow.isActive}
-                            onChange={() => toggleFlow(flow.id)}
-                            title={flow.isActive ? `Disable ${flow.name}` : `Enable ${flow.name}`}
-                          />
-                          <button
-                            onClick={() => setOpenMenu(openMenu === flow.id ? null : flow.id)}
-                            className="p-1.5 rounded-[8px] text-[#6b828c] hover:bg-[#f0f3f4] hover:text-[#092E3F] transition-colors"
-                          >
-                            <MoreHorizontal className="w-4 h-4" />
-                          </button>
-                          {openMenu === flow.id && (
+                        <div className="relative flex items-center justify-between gap-1">
+                          <Switch on={live} onChange={toggle} label={STATUS_LABEL[row.status]} title={live ? `Disable ${name}` : `Enable ${name}`} />
+                          {exists && (
+                            <button
+                              onClick={() => setOpenMenu(openMenu === flow.id ? null : flow.id)}
+                              aria-label={`More for ${name}`}
+                              className="p-1.5 rounded-[8px] text-[#6b828c] hover:bg-[#f0f3f4] hover:text-[#092E3F] transition-colors"
+                            >
+                              <MoreHorizontal className="w-4 h-4" />
+                            </button>
+                          )}
+                          {exists && openMenu === flow.id && (
                             <>
                               <div className="fixed inset-0 z-40" onClick={() => setOpenMenu(null)} />
                               <div className="absolute right-0 top-full mt-1 w-40 bg-white rounded-[8px] shadow-xl border border-[var(--stroke)] py-1 z-50">
@@ -624,15 +608,13 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
               </tbody>
             </table>
           </div>
-          {filtered.length === 0 && (
+          {shown.length === 0 && (
             <div className="text-center py-12">
               <Workflow className="w-10 h-10 text-gray-300 mx-auto mb-3" />
               <p className="text-sm text-gray-500">No flows match</p>
             </div>
           )}
         </div>
-          </>
-        )}
       </div>
 
       <AuditLogDrawer
@@ -674,155 +656,6 @@ export default function ResponseFlows({ onNavigate, lockBuilder, title, subtitle
           onTurnOff={() => { setDeleting(null); setStopping({ flow: deleting }); }}
         />
       )}
-    </div>
-  );
-}
-
-// ─── Recommendations, list view ──────────────────────────────────────────────
-// The same table the rest of the platform uses, so this reads as one product.
-// The reason column is the widest, because the reason is the whole value.
-
-function RecList({ recs, on, adopted, onToggle, onReview }: {
-  recs: Recommendation[];
-  on: (r: Recommendation) => boolean;
-  adopted: (r: Recommendation) => Flow | undefined;
-  onToggle: (r: Recommendation) => void;
-  onReview: (r: Recommendation) => void;
-}) {
-  if (recs.length === 0) return null;
-  return (
-    <div className={TABLE_SHELL}>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className={TABLE_HEAD}>
-            <tr>
-              {['Recommendation', 'Why you are seeing this', 'Worth', 'What it would do', 'Enabled'].map((h, i) => (
-                <th key={i} className={`${TABLE_TH} ${i === 4 ? 'w-24' : ''}`}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className={TABLE_BODY}>
-            {recs.map(r => {
-              const live = on(r);
-              const paused = !live && !!adopted(r);
-              return (
-                <tr
-                  key={r.id}
-                  onClick={() => onReview(r)}
-                  className={`${TABLE_ROW} cursor-pointer align-top`}
-                >
-                  <td className={TABLE_TD}>
-                    <p className="text-sm font-medium text-[#092E3F] mb-1">{r.name}</p>
-                    <p className="text-[11px] text-[#87999f]">{recScope(r)}</p>
-                    {paused && (
-                      <p className="text-[11px] text-[#87999f] mt-0.5">In your flows, switched off</p>
-                    )}
-                  </td>
-                  <td className={`${TABLE_TD} max-w-[380px]`}>
-                    <p className="text-sm text-[#092E3F]">{r.reason}</p>
-                  </td>
-                  <td className={TABLE_TD}>
-                    <span className="text-sm text-[#2f7d52]">{r.impact}</span>
-                  </td>
-                  <td className={TABLE_TD}>
-                    <div className="flex flex-wrap gap-1 max-w-[220px]">
-                      {r.actions.map(([id]) => {
-                        const d = ACTION_BY_ID[id];
-                        return (
-                          <span
-                            key={id}
-                            title={d.system}
-                            className="px-1.5 py-0.5 rounded-[8px] text-[10px] font-medium bg-[#eef1f3] text-[#5c707a]"
-                          >
-                            {d.name}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <Switch
-                      on={live}
-                      onChange={() => onToggle(r)}
-                      title={live ? `Disable ${r.name}` : `Enable ${r.name}`}
-                    />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-// ─── Recommendations, card view ──────────────────────────────────────────────
-// Same content, more room for the reason — which is what you actually read to
-// decide. Cards carry their own border, like every other card in the app.
-
-function RecCards({ recs, on, adopted, onToggle, onReview }: {
-  recs: Recommendation[];
-  on: (r: Recommendation) => boolean;
-  adopted: (r: Recommendation) => Flow | undefined;
-  onToggle: (r: Recommendation) => void;
-  onReview: (r: Recommendation) => void;
-}) {
-  if (recs.length === 0) return null;
-  return (
-    <div className="grid gap-4 grid-cols-1 min-[780px]:grid-cols-2 min-[1320px]:grid-cols-3">
-      {recs.map(r => {
-        const live = on(r);
-        const paused = !live && !!adopted(r);
-        return (
-          <div
-            key={r.id}
-            role="button"
-            tabIndex={0}
-            onClick={() => onReview(r)}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onReview(r); } }}
-            className={`text-left flex flex-col bg-white border rounded-[8px] p-4 cursor-pointer
-                        transition-colors ${live ? 'border-[#2A96A8]' : 'border-[var(--stroke)] hover:border-[#2A96A8]'}`}
-          >
-            {/* Name, then scope, then worth — each on its own line. Sharing a
-                row with the impact squeezed a long title into a column two
-                words wide. */}
-            <p className="text-sm font-medium text-[#092E3F]">{r.name}</p>
-            <p className="text-[11px] text-[#87999f] mt-0.5">{recScope(r)}</p>
-            {paused && <p className="text-[11px] text-[#87999f] mt-0.5">In your flows, switched off</p>}
-            <p className="text-xs text-[#2f7d52] mt-2">{r.impact}</p>
-
-            <p className="text-sm text-[#092E3F] mt-2 flex-1">{r.reason}</p>
-
-            <div className="flex flex-wrap gap-1 mt-3">
-              {r.actions.map(([id]) => {
-                const d = ACTION_BY_ID[id];
-                return (
-                  <span
-                    key={id}
-                    title={d.system}
-                    className="px-1.5 py-0.5 rounded-[8px] text-[10px] font-medium bg-[#eef1f3] text-[#5c707a]"
-                  >
-                    {d.name}
-                  </span>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t border-gray-100">
-              <Switch
-                on={live}
-                onChange={() => onToggle(r)}
-                label={live ? 'Enabled' : 'Disabled'}
-                title={live ? `Disable ${r.name}` : `Enable ${r.name}`}
-              />
-              <span className="inline-flex items-center gap-1 text-xs text-[#6b828c]">
-                Review<ChevronRight className="w-3.5 h-3.5" />
-              </span>
-            </div>
-          </div>
-        );
-      })}
     </div>
   );
 }
