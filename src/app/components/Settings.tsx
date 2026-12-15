@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner@2.0.3';
 import {
   Settings as SettingsIcon,
@@ -12,6 +12,12 @@ import Pagination from './Pagination';
 import { TABLE_SHELL, GRID_SCROLL, GRID_HEAD, GRID_ROW, GRID_BODY } from './tableStyles';
 import { useWorkspace } from './WorkspaceContext';
 import { TENANTS } from './tenants';
+import LicenseSection from './settings/License';
+import { ThirdPartyAppsSection, IncidentTaggingSection } from './settings/Integrations';
+import { NoiseReductionMultiAlertSection, AutoUpdateRulesSection, QuickCloseSection } from './settings/Automation';
+import { CurrencySection, CostSettingsSection, type Currency } from './settings/Cost';
+import { UserManagementSection, AppInfoSection } from './settings/Users';
+import { SettingsCard } from './settings/parts';
 
 // ─── Pricing data model ───────────────────────────────────────────────────────
 // Prototype only. Mirrors how Seculyze derives a tenant's per-GB ingestion cost:
@@ -104,6 +110,31 @@ const PRICE_SOURCE_META: Record<PriceSource, { label: string; cls: string }> = {
   default:  { label: 'Azure default',      cls: 'bg-[#f7efdf] text-[#c07d1e]' },
 };
 
+// The page's sections, in groups, in the order they appear. The nav on the
+// left is built from this, so a section added here is reachable at once.
+const NAV: { group: string; items: { id: string; label: string }[] }[] = [
+  { group: 'Account', items: [{ id: 'license', label: 'Current license' }] },
+  { group: 'Integrations', items: [
+    { id: 'apps', label: '3rd party apps' },
+    { id: 'tagging', label: 'Sentinel incident tagging' },
+  ] },
+  { group: 'AI & automation', items: [
+    { id: 'llm', label: 'LLM Alert Analysis' },
+    { id: 'nr-multi-alert', label: 'Noise reduction, multi-alert' },
+    { id: 'auto-update', label: 'Auto-update alert rules' },
+    { id: 'quick-close', label: 'Quick-close, multi-stage' },
+  ] },
+  { group: 'Cost', items: [
+    { id: 'currency', label: 'App currency' },
+    { id: 'cost', label: 'Cost settings' },
+    { id: 'pricing', label: 'Pricing' },
+  ] },
+  { group: 'Administration', items: [
+    { id: 'users', label: 'User management' },
+    { id: 'app-info', label: 'App info' },
+  ] },
+];
+
 export default function Settings() {
   // Prototype state: which LLM Alert Analysis design is shown, and each
   // design's own record — switching never carries one's changes into the other.
@@ -111,9 +142,45 @@ export default function Settings() {
   const [customerType, setCustomerType] = useState<CustomerType>('standalone');
   const [v1, setV1] = useState<TenantLog>(INITIAL_V1);
   const [v2, setV2] = useState<GlobalState>(INITIAL_V2);
+  const [currency, setCurrency] = useState<Currency>('EUR');
+
+  // Twelve sections are one long page, so a nav keeps every one a click away
+  // and marks the one being read.
+  const scroller = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState('license');
+  const pickedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onScroll = () => {
+      const line = el.getBoundingClientRect().top + el.clientHeight * 0.3;
+      const sections = Array.from(el.querySelectorAll<HTMLElement>('[data-settings-section]'));
+      let current = sections[0]?.id ?? 'license';
+      let rowTop = -Infinity;
+      // Sections can share a row on wide screens; the first of a row stands
+      // for it, unless the one picked from the nav is in that row.
+      for (const s of sections) {
+        const t = s.getBoundingClientRect().top;
+        if (t <= line && t > rowTop + 2) { current = s.id; rowTop = t; }
+      }
+      const picked = pickedRef.current && document.getElementById(pickedRef.current);
+      if (picked && Math.abs(picked.getBoundingClientRect().top - rowTop) <= 2) current = pickedRef.current!;
+      // At the bottom the last short sections can never reach the top.
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4) current = sections[sections.length - 1]?.id ?? current;
+      setActive(current);
+    };
+    onScroll();
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, []);
+  const go = (id: string) => {
+    pickedRef.current = id;
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setActive(id);
+  };
 
   return (
-    <div className="flex-1 bg-gradient-to-br from-gray-50 to-gray-100 overflow-auto">
+    <div ref={scroller} className="flex-1 bg-gradient-to-br from-gray-50 to-gray-100 overflow-auto">
       <div className="p-6">
 
         {/* Header */}
@@ -125,34 +192,110 @@ export default function Settings() {
             <h1 className="text-[#092E3F] text-xl font-semibold">Settings</h1>
             <p className="text-sm text-[#092E3F]/60">Configure your preferences</p>
           </div>
-          <div className="ml-auto">
-            <DesignVersionSwitcher
-              version={version}
-              setVersion={setVersion}
-              customerType={customerType}
-              setCustomerType={setCustomerType}
-            />
-          </div>
         </div>
 
-        {/* Sections stack in one page — LLM Alert Analysis first, because it
-            gates the AI SOC, then Pricing. */}
-        <div className="space-y-6">
-          <div className="bg-white border border-[var(--stroke)] rounded-[8px] p-6">
-            <LlmAlertAnalysisSection
-              version={version}
-              customerType={customerType}
-              v1={v1}
-              setV1={setV1}
-              v2={v2}
-              setV2={setV2}
-            />
-          </div>
-          <div className="bg-white border border-[var(--stroke)] rounded-[8px] p-6">
-            <PricingSection />
+        <div className="flex items-start gap-6">
+          {/* Two levels that read as two levels: a group is a navy heading,
+              its sections hang off a rail beneath it, and the one in
+              view is marked in teal on that rail. Hover only darkens the text,
+              so it can't be mistaken for the current section. */}
+          <nav aria-label="Settings sections" className="hidden lg:block w-56 shrink-0 sticky top-6">
+            {NAV.map(g => {
+              const inGroup = g.items.some(i => i.id === active);
+              return (
+                <div key={g.group} className="mb-5">
+                  <p className={`px-1 mb-1.5 text-xs font-semibold ${inGroup ? 'text-[#092E3F]' : 'text-[#092E3F]/80'}`}>
+                    {g.group}
+                  </p>
+                  <div className="ml-1 border-l border-[#dbe2e5]">
+                    {g.items.map(i => {
+                      const on = active === i.id;
+                      return (
+                        <button
+                          key={i.id}
+                          onClick={() => go(i.id)}
+                          aria-current={on ? 'true' : undefined}
+                          className={`-ml-px w-[calc(100%+1px)] block text-left pl-4 pr-2 py-1.5 border-l-2 text-[13px] transition-colors ${
+                            on
+                              ? 'border-[#2A96A8] text-[#1e7d8f] font-medium bg-[#2A96A8]/[0.06]'
+                              : 'border-transparent text-[#6b828c] hover:text-[#092E3F]'
+                          }`}
+                        >
+                          {i.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </nav>
+
+          <div className="flex-1 min-w-0 space-y-8">
+            <Group title="Account">
+              <LicenseSection />
+            </Group>
+
+            <Group title="Integrations">
+              <ThirdPartyAppsSection />
+              <IncidentTaggingSection />
+            </Group>
+
+            <Group title="AI & automation">
+              <SettingsCard id="llm" className="!p-0 overflow-hidden">
+                {/* Prototype only: two designs of this one setting, side by side for review. */}
+                <div className="flex justify-end px-6 py-2 bg-[#fafbfb] border-b border-gray-100">
+                  <DesignVersionSwitcher
+                    version={version}
+                    setVersion={setVersion}
+                    customerType={customerType}
+                    setCustomerType={setCustomerType}
+                  />
+                </div>
+                <div className="p-6">
+                  <LlmAlertAnalysisSection
+                    version={version}
+                    customerType={customerType}
+                    v1={v1}
+                    setV1={setV1}
+                    v2={v2}
+                    setV2={setV2}
+                  />
+                </div>
+              </SettingsCard>
+              {/* Three short switch cards: side by side once the screen is wide
+                  enough that stacked they'd be mostly empty. */}
+              <div className="grid grid-cols-1 min-[1920px]:grid-cols-3 gap-4">
+                <NoiseReductionMultiAlertSection />
+                <AutoUpdateRulesSection />
+                <QuickCloseSection />
+              </div>
+            </Group>
+
+            <Group title="Cost">
+              <CurrencySection currency={currency} setCurrency={setCurrency} />
+              <CostSettingsSection currency={currency} />
+              <SettingsCard id="pricing">
+                <PricingSection />
+              </SettingsCard>
+            </Group>
+
+            <Group title="Administration">
+              <UserManagementSection />
+              <AppInfoSection />
+            </Group>
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <h2 className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-[#6b828c]">{title}</h2>
+      <div className="space-y-4">{children}</div>
     </div>
   );
 }
